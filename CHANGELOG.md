@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.0.6 (unreleased)
+
+- **上报 micdn 版本**：`report:os` / `report:health` 的 `micdn` 增加 `version`（读 `micdn --version` 的 `Micdn <version>`，与其他服务版本同一口径）；没装或读不到时留空，控制台按“版本未上报”显示。
+
 ## v0.0.5 (2026-11-25)
 
 - **主机信息上报**：`report:os` 增加 `os.prettyName`、`os.id`、`os.versionId` 和
@@ -8,6 +12,7 @@
 - **修复安装包 basctl.env**：DEB/RPM 在 `/etc/bas/conf/basctl.env` 缺失或为空时从
   `/usr/share/bas/basctl.env` 初始化，模板缺失则安装失败；DEB 构建阶段先确认模板已
   暂存且非空，避免产出不完整安装包。
+- **磁盘监控排除 /boot**：`report:os.disk` 不再上报 `/boot` 及 `/boot/*` 挂载点；控制台按挂载路径显示总容量/可用容量。
 - **移除过时 sudoers requiretty 设置**：新版 sudo（如 Ubuntu 26）已不识别
   `!requiretty`，会报 `unknown setting`；`/etc/sudoers.d/basproxy` 不再写该行，
   现代 sudo 默认不要求 TTY。
@@ -44,6 +49,7 @@
 - **agent 可无 server.xml 运行**：`basagent pull` 发现远端配置没有本机 bas server 时，不安装
   server.xml（并清理无效的旧空文件）；`basagent.service` 不再要求该文件存在，micdn/proxy 节点
   可以只保留 agent 身份与通道。
+- **磁盘监控排除 /boot**：`report:os.disk` 不再上报 `/boot` 及 `/boot/*` 挂载点；控制台按挂载路径显示总容量/可用容量。
 - **移除过时 sudoers requiretty 设置**：新版 sudo（如 Ubuntu 26）已不识别 `!requiretty`，会报
   `unknown setting`；`/etc/sudoers.d/basproxy` 不再写该行，现代 sudo 默认不要求 TTY。
 - **安装包补齐 basctl.env**：DEB/RPM 仍把模板装到 `/usr/share/bas/basctl.env`，`postinst/%post`

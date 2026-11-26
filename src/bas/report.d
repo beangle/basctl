@@ -232,7 +232,12 @@ private JSONValue serviceState(string unit) {
 }
 
 private JSONValue micdnFields() {
-  return serviceState("micdn.service");
+  auto fields = serviceState("micdn.service");
+  // 版本与 proxy 同一口径：读 `micdn --version` 的固定输出（`Micdn <version>`）；没装就留空。
+  auto ver = commandVersion("micdn", "Micdn ");
+  if (ver.length > 0)
+    fields["version"] = JSONValue(ver);
+  return fields;
 }
 
 private JSONValue proxyStateFields() {
@@ -426,9 +431,13 @@ private long[string] memInfo() {
 
 /** `disk`：每个真实挂载点的总量与可用量，单位字节；取不到就是空数组。 */
 private JSONValue[] diskFields() {
+  import std.algorithm : startsWith;
   JSONValue[] disks;
   version (linux) {
     foreach (mount; mounts()) {
+      // /boot 只影响系统升级，不属于业务容量监控。
+      if (mount.point == "/boot" || mount.point.startsWith("/boot/"))
+        continue;
       auto space = diskSpace(mount.point);
       // 容量报 0 的挂载点（fuse 的门户目录之类）没有「容量」可言，与伪文件系统同理跳过
       if (space is null || space.total <= 0)
@@ -460,7 +469,7 @@ private struct DiskSpace {
  * 「容量」可言，报上去只会让控制台显示一堆 0 和满盘。
  */
 private Mount[] mounts() {
-  import std.algorithm : canFind, splitter;
+  import std.algorithm : canFind, splitter, startsWith;
   import std.file : exists, readText;
   import std.string : splitLines;
 
