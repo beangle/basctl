@@ -147,7 +147,7 @@ unittest {
   auto request = parseJSON(`{"engine":"ftp"}`);
   auto reply = parseEnvelope(proxyApplyResult(ctx, "r1", request));
   assert(!reply.body["ok"].boolean, reply.body.toString());
-  assert(reply.body["error"].str == "bad-request: engine must be haproxy or nginx", reply.body.toString());
+  assert(reply.body["error"].str == "bad-request: engine must be haproxy", reply.body.toString());
 
   request = parseJSON(`{"engine":"haproxy","endpoint":"../etc"}`);
   reply = parseEnvelope(proxyApplyResult(ctx, "r2", request));

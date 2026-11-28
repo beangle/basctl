@@ -10,12 +10,12 @@ agent 的通道与下载流程见 [basagent.md](basagent.md)。
 |---|---|---|---|
 | bashub | 中心服务 | 生成代理 bundle | 不接触目标机文件系统 |
 | basagent | `bas:beangle` | 下载 bundle、写请求文件、触发固定 unit | 不写代理配置、不读 token 以外凭证、不启动任意 unit |
-| sudoers | root 配置 | 只放行两个 proxy unit 和 `basmicdn-apply.service` 的固定 `systemctl start` | 不授予通用 sudo |
+| sudoers | root 配置 | 只放行一个 proxy unit 和 `basmicdn-apply.service` 的固定 `systemctl start` | 不授予通用 sudo |
 | `basproxy-apply@.service` | root oneshot | 作为权限边界启动 helper | 不长期运行、不提供网络接口 |
 | `/usr/libexec/basproxy-apply` | root | 校验请求文件，调用 `basctl proxy apply` | 不接受 URL、路径或任意 engine |
 | `basctl proxy apply` | root | 校验 bundle、写配置/证书、语法检查、reload/回滚 | 不下载、不理解项目拓扑 |
 
-核心结论：**写 `/etc/haproxy`、`/etc/nginx` 和重启代理的是 root helper，不是 basagent。**
+核心结论：**写 `/etc/haproxy` 和重启代理的是 root helper，不是 basagent。**
 basagent 只被允许“按固定名字启动一个 root oneshot unit”。
 
 ## 执行链
@@ -32,21 +32,21 @@ basagent 只被允许“按固定名字启动一个 root oneshot unit”。
   → helper 校验固定目录、属主、权限、路径、engine
   → helper 执行：
        /usr/bin/basctl proxy apply --engine=<engine> --bundle=<zip>
-  → basctl 校验 manifest/hash、写配置、haproxy -c / nginx -t、reload/start
+  → basctl 校验 manifest/hash、写配置、haproxy -c、reload/start
   → helper 把结果写到 /var/lib/bas/proxy/<engine>.result
   → basagent 读取 result，回传管理台
 ```
 
-`sudoers` 对本文这条链路只涉及两个 proxy unit（同一文件还放行 `micdn:reload` 启动
+`sudoers` 对本文这条链路只涉及一个 proxy unit（同一文件还放行 `micdn:reload` 启动
 `basmicdn-apply.service`，不属于 proxy 应用链）：
 
 ```sudoers
-Cmnd_Alias BASPROXY_APPLY = /usr/bin/systemctl start basproxy-apply@haproxy.service, /usr/bin/systemctl start basproxy-apply@nginx.service
+Cmnd_Alias BASPROXY_APPLY = /usr/bin/systemctl start basproxy-apply@haproxy.service
 bas ALL=(root) NOPASSWD: BASPROXY_APPLY
 ```
 
 因此 `bas` 不能执行 `sudo bash`、不能 `systemctl start sshd`、不能给固定命令追加参数；
-它只能启动两个预先定义好的 unit。
+它只能启动这一个预先定义好的 unit。
 
 ## 为什么用 oneshot，而不是让 basagent 直接 sudo
 
@@ -59,7 +59,7 @@ bas ALL=(root) NOPASSWD: /usr/bin/basctl proxy apply ...
 就必须允许 `bas` 控制 `--bundle`、`--engine` 等参数，授权面会随参数扩展。
 当前设计把可变部分留在 **bas 自有目录中的请求文件**，root 侧只接受：
 
-- 固定 engine：`haproxy` / `nginx`；
+- 固定 engine：`haproxy`；
 - 固定路径：`/var/lib/bas/proxy/<engine>.zip`；
 - 固定 endpoint 文件：`/var/lib/bas/proxy/<engine>.endpoint`。
 
@@ -75,7 +75,7 @@ helper 在调用 basctl 前检查：
 - `<engine>.endpoint` 存在、属主为 `bas`、权限 `0600`、不是 symlink；
 - bundle 的 realpath 仍在 `/var/lib/bas/proxy` 下；
 - endpoint 只允许字母、数字、`.`、`_`、`-`，长度受限；
-- engine 只允许 `haproxy` / `nginx`。
+- engine 只允许 `haproxy`。
 
 bundle 由 basagent 下载，token 不传给 root helper；helper 不联网，也不读取 `BAS_TOKEN`。
 root 只信任“bas 放进固定目录且满足权限要求的文件”，不会跟随 `bas` 放置的 symlink 写到其他路径。
@@ -85,7 +85,7 @@ root 只信任“bas 放进固定目录且满足权限要求的文件”，不�
 `basproxy-apply@.service` 是 `Type=oneshot`：
 
 - `systemctl start` 会同步执行 helper，结束后 unit 变为 `inactive (dead)`；
-- 它不负责长期运行 HAProxy/Nginx；
+- 它不负责长期运行 HAProxy；
 - 真正的代理进程由 `basctl proxy apply` 内部的 `systemctl reload`（未运行时 `start`）管理。
 
 所以“启动 oneshot”只表示“执行一次应用动作”，不表示“用 oneshot 托管代理进程”。
@@ -108,7 +108,7 @@ root 只信任“bas 放进固定目录且满足权限要求的文件”，不�
 - `/usr/libexec/basproxy-apply`（root:root，可执行）；
 - `basproxy-apply@.service`（root oneshot）；
 - `/usr/bin/basctl`；
-- `haproxy` 或 `nginx`，以及可写的配置/证书目录。
+- `haproxy`，以及可写的配置/证书目录。
 
 不再使用 polkit 规则。CentOS 7 的 systemd 219 不向 polkit 传递 `unit` detail，无法安全地按 unit 限制；
 sudoers 的固定命令方案在 EL7/8/9 行为一致，因此作为唯一实现。

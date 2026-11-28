@@ -33,10 +33,11 @@ module bas.report;
 
 import bas.config : Container, engineRefText;
 import bas.net : localAddresses;
+import bas.proxystats : proxyHealthReport;
 import bas.serverinfo : liveInstances;
 
 import std.algorithm : canFind, sort;
-import std.json : JSONValue;
+import std.json : JSONType, JSONValue;
 
 /** `report:os` 的 body：OS / CPU / 内存 / 磁盘的「家底 + 水位」。 */
 JSONValue osReport() {
@@ -170,13 +171,17 @@ JSONValue healthReport(string basHome, Container container = null) {
     servers ~= item;
   }
   // 轻量动态指标：cores/load 和内存总量/可用量，随 health 周期刷新，不重复发 OS/磁盘明细。
-  return JSONValue([
+  JSONValue body = [
     "servers": JSONValue(servers),
     "cpu": cpuFields(),
     "mem": memFields(),
     "micdn": micdnFields(),
     "proxyState": proxyStateFields()
-  ]);
+  ];
+  auto proxy = proxyHealthReport(basHome);
+  if (proxy.type != JSONType.null_)
+    body["proxy"] = proxy;
+  return body;
 }
 
 /** 进程当前驻留内存（/proc/<pid>/status 的 VmRSS）；读不到返回 0。 */
@@ -208,7 +213,7 @@ private:
 
 /** `os`：发行版名称、发行版 ID / 版本、内核 / 架构。取不到（如 Windows）就留空。 */
 /**
- * `proxy`：本机安装的 HAProxy / nginx 版本。只读 `-v` 的固定命令，不探测端口或配置；
+ * `proxy`：本机安装的 HAProxy 版本。只读 `-v` 的固定命令，不探测端口或配置；
  * 没装就留空，控制台按“版本未上报”显示。
  */
 /** 只执行 `systemctl is-active`，不启动、不重启、不读端口。取不到时报 unknown。 */
@@ -242,15 +247,13 @@ private JSONValue micdnFields() {
 
 private JSONValue proxyStateFields() {
   return JSONValue([
-    "haproxy": serviceState("haproxy.service"),
-    "nginx": serviceState("nginx.service")
+    "haproxy": serviceState("haproxy.service")
   ]);
 }
 
 private JSONValue proxyFields() {
   return JSONValue([
-    "haproxy": JSONValue(commandVersion("haproxy", "HAProxy version ")),
-    "nginx": JSONValue(commandVersion("nginx", "nginx/"))
+    "haproxy": JSONValue(commandVersion("haproxy", "HAProxy version "))
   ]);
 }
 

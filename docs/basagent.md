@@ -59,7 +59,7 @@ basagent 只执行白名单原语，不拼 shell，不接收任意命令/URL/路
 | `service:start` / `stop` / `restart` | 调 `basctl` 启停本机 `server.xml` 里的实例；start/restart 前先拉一次 server.xml |
 | `micdn:reload` | 用 Project key 拉取 micdn.xml 到 `/var/lib/bas/micdn/`，触发 root oneshot 校验、原子安装并 restart micdn；不经过 admin/config，不猜端口 |
 | `proxy:apply` | 用 Project token 下载代理 bundle，触发本机 sudoers 授权的 `basproxy-apply@<engine>.service`；root helper 再调 `basctl proxy apply --bundle` |
-| `config:refresh` / `report:now` / `report:health` | 重新拉配置 / 立即上报 / 返回健康摘要 |
+| `config:refresh` / `report:now` / `report:health` | 重新拉配置 / 立即上报 / 返回健康快照（实例与代理后端） |
 
 协议细节见 [channel-protocol.md](channel-protocol.md)；常驻、排障和凭证配置见
 [channel.md](channel.md)。
@@ -110,7 +110,7 @@ CentOS 7 的 systemd 219 在 `org.freedesktop.systemd1.manage-units` 检查里�
 polkit 无法把权限限定到固定 unit。安装包因此使用固定的 sudoers 规则：
 
 ```sudoers
-Cmnd_Alias BASPROXY_APPLY = /usr/bin/systemctl start basproxy-apply@haproxy.service, /usr/bin/systemctl start basproxy-apply@nginx.service
+Cmnd_Alias BASPROXY_APPLY = /usr/bin/systemctl start basproxy-apply@haproxy.service
 bas ALL=(root) NOPASSWD: BASPROXY_APPLY
 ```
 
@@ -120,7 +120,7 @@ basagent 只执行：
 sudo -n /usr/bin/systemctl start basproxy-apply@<engine>.service
 ```
 
-sudoers 只允许这两个固定命令，不接受任意 unit 或参数；helper 仍会校验 bundle 的属主、权限和路径。
+sudoers 只允许这个固定命令，不接受任意 unit 或参数；helper 仍会校验 bundle 的属主、权限和路径。
 basagent 因此关闭了 `NoNewPrivileges`，否则 sudo 的 setuid 提升会被内核拒绝。
 
 `micdn:reload` 还需要触发 root oneshot，因此 sudoers 同时放行：
@@ -155,6 +155,6 @@ sudo -u bas -H tail -f /var/log/bas/agent/console.out
 ## 安全
 
 - 只允许出站连接；控制面不暴露入站端口。
-- 管理端点固定 localhost；proxy 只允许 sudoers 授权的两个固定 unit，micdn 只允许触发
+- 管理端点固定 localhost；proxy 只允许 sudoers 授权的一个固定 unit，micdn 只允许触发
   `basmicdn-apply.service`。
 - 失败关闭：缺 token、缺 helper、sudoers 未授权都返回失败，不放宽为任意 systemctl 命令。

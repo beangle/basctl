@@ -144,7 +144,7 @@ void printUsage() {
   stderr.writeln("                                (--engine=<type>-<version>, e.g. tomcat-11.0.25;");
   stderr.writeln("                                bas engine version defaults to " ~ defaultBasVersion ~ ")");
   stderr.writeln("  doctor [server.xml]           Check java (required) and jstart (optional)");
-  stderr.writeln("  proxy apply|status --engine=haproxy|nginx  Apply a basproxy bundle");
+  stderr.writeln("  proxy apply|status --engine=haproxy  Apply a basproxy bundle");
   stderr.writeln("  firewall [workdir]            Configure firewalld ports from conf/server.xml");
 }
 

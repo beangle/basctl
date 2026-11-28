@@ -47,7 +47,6 @@ struct ProxyTargets {
 struct ProxyPaths {
   string config;
   string certificate;
-  string key;
   string routeMap;
 }
 
@@ -60,23 +59,17 @@ private ProxyTargets discoverTargets(string engine, string configOverride, strin
     targets.config = configOverride;
     return targets;
   }
-  if (engine == "nginx")
-    targets.config = nginxConfigPath(targets.binary);
-  if (targets.config.length == 0)
-    targets.config = systemdConfigPath(targets.service);
+  targets.config = systemdConfigPath(targets.service);
   if (targets.config.length == 0) {
-    auto candidates = engine == "haproxy"
-        ? ["/etc/haproxy/haproxy.cfg", "/etc/haproxy/haproxy.conf",
-           "/usr/local/etc/haproxy/haproxy.cfg"]
-        : ["/etc/nginx/nginx.conf", "/usr/local/nginx/conf/nginx.conf"];
-    foreach (candidate; candidates)
+    foreach (candidate; ["/etc/haproxy/haproxy.cfg", "/etc/haproxy/haproxy.conf",
+                        "/usr/local/etc/haproxy/haproxy.cfg"])
       if (exists(candidate)) {
         targets.config = candidate;
         break;
       }
   }
   if (targets.config.length == 0)
-    targets.config = engine == "haproxy" ? "/etc/haproxy/haproxy.cfg" : "/etc/nginx/nginx.conf";
+    targets.config = "/etc/haproxy/haproxy.cfg";
   return targets;
 }
 
@@ -89,21 +82,6 @@ private string findExecutable(string name) {
       return path;
   }
   return "";
-}
-
-private string nginxConfigPath(string binary) {
-  if (binary.length == 0)
-    return "";
-  auto result = execute(["/bin/sh", "-c", "exec \"$1\" -V 2>&1", "sh", binary]);
-  auto text = result.output;
-  auto marker = text.indexOf("--conf-path=");
-  if (marker < 0)
-    return "";
-  auto start = marker + "--conf-path=".length;
-  auto end = start;
-  while (end < text.length && text[end] != ' ' && text[end] != '\n' && text[end] != '\r')
-    end++;
-  return text[start .. end].strip;
 }
 
 /// 从 systemd unit 的 ExecStart 中读取 -f/-c 指定的配置文件。
@@ -134,13 +112,8 @@ private ProxyPaths pathsFor(ProxyTargets targets, string endpoint) {
   auto plain = endpoint.length ? endpoint : "default";
   paths.config = targets.config;
   auto certRoot = buildPath(dirName(targets.config), "certs");
-  if (targets.engine == "haproxy") {
-    paths.certificate = certRoot ~ "/" ~ (plain == "default" ? "bundle.pem" : plain ~ ".bundle.pem");
-    paths.routeMap = buildPath(dirName(targets.config), "bas-routes.map");
-  } else {
-    paths.certificate = certRoot ~ "/" ~ (plain == "default" ? "cert.pem" : plain ~ ".pem");
-    paths.key = certRoot ~ "/" ~ (plain == "default" ? "key.pem" : plain ~ ".key.pem");
-  }
+  paths.certificate = certRoot ~ "/" ~ (plain == "default" ? "bundle.pem" : plain ~ ".bundle.pem");
+  paths.routeMap = buildPath(dirName(targets.config), "bas-routes.map");
   return paths;
 }
 
@@ -178,8 +151,8 @@ int runProxy(string[] args) {
       return 1;
     }
   }
-  if (engine != "haproxy" && engine != "nginx") {
-    stderr.writeln("basctl proxy: --engine must be haproxy or nginx");
+  if (engine != "haproxy") {
+    stderr.writeln("basctl proxy: --engine must be haproxy");
     return 1;
   }
   auto targets = discoverTargets(engine, configOverride, serviceOverride);
@@ -190,8 +163,6 @@ int runProxy(string[] args) {
     writeln("service:     " ~ targets.service);
     writeln("config:      " ~ paths.config ~ (exists(paths.config) ? " (present)" : " (missing)"));
     writeln("certificate: " ~ paths.certificate ~ (exists(paths.certificate) ? " (present)" : " (missing)"));
-    if (paths.key.length)
-      writeln("private key: " ~ paths.key ~ (exists(paths.key) ? " (present)" : " (missing)"));
     return 0;
   }
   if (command != "apply") {
@@ -279,12 +250,12 @@ private int applyBundle(ProxyTargets targets, string endpoint, ProxyPaths paths,
   auto certificate = bundle.certificate;
   auto privateKey = bundle.privateKey;
   auto routeMap = bundle.routeMap;
-  if (engine == "haproxy" && routeMap.length == 0) {
+  if (routeMap.length == 0) {
     stderr.writeln("basctl proxy: bundle is missing route map");
     return 1;
   }
 
-  auto certPem = engine == "haproxy" ? privateKey.strip ~ "\n" ~ certificate.strip ~ "\n" : certificate;
+  auto certPem = privateKey.strip ~ "\n" ~ certificate.strip ~ "\n";
   if (dryRun) {
     writeln("would install " ~ paths.config);
     writeln("would install " ~ paths.certificate);
@@ -295,7 +266,7 @@ private int applyBundle(ProxyTargets targets, string endpoint, ProxyPaths paths,
 
   string[string] previous;
   bool[string] existed;
-  foreach (path; [paths.config, paths.certificate, paths.key, paths.routeMap]) {
+  foreach (path; [paths.config, paths.certificate, paths.routeMap]) {
     if (path.length) {
       existed[path] = exists(path);
       if (existed[path])
@@ -303,11 +274,8 @@ private int applyBundle(ProxyTargets targets, string endpoint, ProxyPaths paths,
     }
   }
   try {
-    if (certificate.length && privateKey.length) {
+    if (certificate.length && privateKey.length)
       writePrivate(paths.certificate, certPem);
-      if (paths.key.length)
-        writePrivate(paths.key, privateKey);
-    }
     if (paths.routeMap.length)
       writeAtomic(paths.routeMap, routeMap);
     writeAtomic(paths.config, config);
@@ -315,7 +283,7 @@ private int applyBundle(ProxyTargets targets, string endpoint, ProxyPaths paths,
   } catch (Exception e) {
     foreach (path, content; previous)
       writeAtomic(path, content);
-    foreach (path; [paths.config, paths.certificate, paths.key, paths.routeMap])
+    foreach (path; [paths.config, paths.certificate, paths.routeMap])
       if (path.length && (path !in existed || !existed[path]) && exists(path))
         remove(path);
     stderr.writeln("basctl proxy: apply failed, previous files restored: " ~ e.msg);
@@ -341,10 +309,7 @@ private void writePrivate(string path, string content) {
 private void checkAndReload(ProxyTargets targets, string config) {
   if (targets.binary.length == 0)
     throw new Exception("proxy binary not found: " ~ targets.engine);
-  string[] check = targets.engine == "haproxy"
-      ? [targets.binary, "-c", "-f", config]
-      : [targets.binary, "-t", "-c", config];
-  auto checkResult = execute(check);
+  auto checkResult = execute([targets.binary, "-c", "-f", config]);
   if (checkResult.status != 0)
     throw new Exception("config check failed: " ~ checkResult.output.strip);
   // 服务未运行时 reload 必然失败；首次 apply 应当启动而不是 reload。
@@ -365,6 +330,6 @@ private string sha256(string value) {
 }
 
 private void proxyUsage() {
-  stderr.writeln("Usage: basctl proxy apply --engine=haproxy|nginx --bundle=FILE [--endpoint=NAME] [--config=FILE] [--service=NAME] [--dry-run]");
-  stderr.writeln("       basctl proxy status --engine=haproxy|nginx [--endpoint=NAME]");
+  stderr.writeln("Usage: basctl proxy apply --engine=haproxy --bundle=FILE [--endpoint=NAME] [--config=FILE] [--service=NAME] [--dry-run]");
+  stderr.writeln("       basctl proxy status --engine=haproxy [--endpoint=NAME]");
 }

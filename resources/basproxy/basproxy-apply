@@ -14,7 +14,7 @@ ENGINE="${1:-}"
 BASCTL="${BASCTL_BIN:-/usr/bin/basctl}"
 
 case "$ENGINE" in
-  haproxy|nginx) ;;
+  haproxy) ;;
   *)
     echo "invalid engine: $ENGINE" >&2
     exit 2

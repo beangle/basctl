@@ -1291,7 +1291,7 @@ private string logWindowResult(string path, string id, ref JSONValue body) {
   return resultMessage(id, true, data, "");
 }
 
-/** `proxy:apply` 只接受两个引擎；endpoint 是可选的安全名字。 */
+/** `proxy:apply` 只接受 haproxy；endpoint 是可选的安全名字。 */
 private bool validProxyEndpoint(string endpoint) {
   if (endpoint.length > 64 || endpoint == "." || endpoint == "..")
     return false;
@@ -1312,8 +1312,8 @@ private bool validProxyEndpoint(string endpoint) {
 string proxyApplyResult(ref AgentContext ctx, string id, ref JSONValue body) {
   auto engine = bodyText(body, "engine").strip;
   auto endpoint = bodyText(body, "endpoint").strip;
-  if (engine != "haproxy" && engine != "nginx")
-    return resultMessage(id, false, JSONValue(null), "bad-request: engine must be haproxy or nginx");
+  if (engine != "haproxy")
+    return resultMessage(id, false, JSONValue(null), "bad-request: engine must be haproxy");
   if (!validProxyEndpoint(endpoint))
     return resultMessage(id, false, JSONValue(null), "bad-request: invalid endpoint");
 

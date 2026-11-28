@@ -15,7 +15,7 @@ instances by farm and provides status, configuration checks, and firewall helper
 |---|---|
 | [docs/features.md](docs/features.md) | Features, core model, directory layout, `make` modes, jstart relationship, boundaries |
 | [docs/usage.md](docs/usage.md) | Installation, quick start, commands, common workflows, environment, troubleshooting |
-| [docs/proxy.md](docs/proxy.md) | `basctl proxy`: bundle contents, HAProxy/Nginx differences, local apply |
+| [docs/proxy.md](docs/proxy.md) | `basctl proxy`: bundle contents, local apply |
 | [docs/start.md](docs/start.md) | `start` flow and generated jstart spec |
 | [docs/run.md](docs/run.md) | `run`: embedded single-webapp mode |
 | [docs/server-info.md](docs/server-info.md) | `server.info` format, lifecycle, dynamic port allocation |

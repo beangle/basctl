@@ -80,8 +80,8 @@ basctl stop all
 | `basctl run --engine=<type>-<version> <app>` | 嵌入式运行单个 webapp：`--engine=tomcat-11.0.25` 同时给出容器类型与版本，生成单应用 spec 后前台 `jstart run` |
 | `basctl make <type> [options]` | 容器入口（creator）：把 jstart 的 `[engine] init` 协议翻译成容器启动命令 |
 | `basctl firewall [workdir]` | 按配置交互式配置 firewalld 端口 |
-| `basctl proxy apply --engine=haproxy\|nginx --bundle=FILE` | 应用本地代理 ZIP：校验、安装并 reload；不访问网络，不需要 `conf/server.xml` |
-| `basctl proxy status --engine=haproxy\|nginx` | 查看本地代理配置和证书文件状态 |
+| `basctl proxy apply --engine=haproxy --bundle=FILE` | 应用本地代理 ZIP：校验、安装并 reload；不访问网络，不需要 `conf/server.xml` |
+| `basctl proxy status --engine=haproxy` | 查看本地代理配置和证书文件状态 |
 | `basctl doctor [server.xml]` | 检查 `java`（必需）与 `jstart`（可选提示）；必需项缺失时退出码非 0 |
 
 ## 代理配置（`basctl proxy`）
@@ -92,7 +92,6 @@ basctl stop all
 
 ```bash
 sudo basctl proxy apply --engine=haproxy --bundle=/tmp/proxy-bundle.zip
-sudo basctl proxy apply --engine=nginx   --bundle=/tmp/proxy-bundle.zip
 sudo basctl proxy status --engine=haproxy
 ```
 

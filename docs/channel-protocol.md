@@ -60,9 +60,9 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
 | 原语 | 类别 | body |
 |---|---|---|
 | `hello` | 通知 | `{host, basctl, basHome, bas, supports[]}`：连上后的第一条，见下「能力协商」（`basctl` 字段沿用原协议名，值是同包的发行版本） |
-| `report:os` | 通知 | `{os:{name,prettyName,id,versionId,kernel,arch}, cpu:{cores,model,load1,load5,load15}, mem:{total,available}, disk:[{mount,total,available}], proxy:{haproxy,nginx}, proxyState:{haproxy:{active,state},nginx:{active,state}}, micdn:{active,state}}`；proxy 是节点上 `haproxy -v` / `nginx -v` 的版本，未安装为空串；proxyState/micdn 来自 `systemctl is-active`，取不到为 `unknown` |
+| `report:os` | 通知 | `{os:{name,prettyName,id,versionId,kernel,arch}, cpu:{cores,model,load1,load5,load15}, mem:{total,available}, disk:[{mount,total,available}], proxy:{haproxy}, proxyState:{haproxy:{active,state}}, micdn:{active,state}}`；proxy 是节点上 `haproxy -v` 的版本，未安装为空串；proxyState/micdn 来自 `systemctl is-active`，取不到为 `unknown` |
 | `report:bas` | 通知 | `{instances:[...], declared:[...]}`：`instances` 是活着的实例，每项与 `server.info` 的 `[server]` 同构（`id/pid/engine/httpPort/started` + `webapps[]`）；`declared` 是本机 `server.xml` 声明的可操作实例（`id/engine/httpPort?/webapps[]`） |
-| `report:health` | 通知 | `{servers:[{id,state}], micdn:{active,state}, proxyState:{...}}`：响应 hub 的 `report:health`，报本机声明实例、micdn 和代理服务状态；不带完整 OS、磁盘与 webapps 明细 |
+| `report:health` | 通知 | `{servers:[{id,state,rssBytes?}], proxy?:{endpoint,available,servers[]}, micdn:{active,state}, proxyState:{...}}`：响应 hub 的 `report:health`；应用节点报实例状态，代理节点报所代理的后端服务器健康，双角色两者都报。不带完整 OS、磁盘与 webapps 明细，字段见下「健康快照」 |
 | `pong` | 通知 | `{}`：保活应答 |
 | `result` | 应答 | `{ok:bool, data?, error?}`：对所有带 `id` 请求的应答；失败时也可带限长后的 `data` 供排错 |
 | `recommend` | 通知 | 旧协议，保留兼容；新 agent 不发送 |
@@ -76,9 +76,50 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
 - `declared` 与 `instances` 分开：前者是配置声明（用于停止后仍能启动），后者是运行事实；控制台按
   `id` 合并，未出现在 `instances` 的 `declared` 项按“已停止”渲染。
 - **`report:os`、`report:bas` 与 `report:health` 都是整份替换语义**：谁报的就覆盖谁，天然幂等，
-  hub 不必关心顺序。`report:health` 只覆盖轻量实例状态，不影响已缓存的完整快照。
+  hub 不必关心顺序。`report:health` 只覆盖健康快照（实例状态与代理后端状态），不影响已缓存的
+  完整快照。
 - 缺的字段就是「本机取不到」（比如 Windows 开发机上没有 `/proc`），**不伪造**；控制台按「不可用」
   渲染。
+
+### 健康快照（`report:health`）
+
+`report:health` 回答「这台机器此刻能提供什么服务」，不拆成两种消息：bas 节点报实例
+（`servers`），代理节点报它所代理的每个后端服务器的健康（`proxy`），两种角色都有的机器两份都报，
+一次采集、一条报文。`proxy` 同样是整份替换：本次没出现的 backend/server 不得从上一份补回来。
+
+`proxy` 只在本机应用过代理配置时出现（读 `proxy/<engine>.endpoint`）；没有应用代理的节点不带这个
+字段。数据来自 `/run/haproxy-bas.sock`（生成的 haproxy.cfg 中 `stats socket` 的固定路径，`level user`
+只读），agent 只发 `show stat`；socket 不在或读不到时 `available:false`。`servers` 按 `backend`、
+`name` 排序。以下字段都在 `proxy` 内；有 `proxy` 就必有 `endpoint` 和 `available`：
+
+| 字段 | 说明 |
+|---|---|
+| `endpoint` | 本机已应用的 endpoint 名 |
+| `available` | stats socket 是否可读；`false` 时只带 `endpoint`，不带 `servers`，控制台显示「统计不可用」 |
+| `servers[].backend` | HAProxy backend 名；hub 用它映射到上下文 |
+| `servers[].name` | server 名 |
+| `servers[].addr` | `address:port`，IPv6 带方括号 |
+| `servers[].status` | UP / DOWN / MAINT / NOLB / DRAIN 等，原值透传 |
+| `servers[].checkStatus` | 最后一次健康检查结果，如 `L4OK` / `L4CON` / `L7OK` / `L7STS`；检查进行中可能带 `* ` 前缀，原值透传 |
+| `servers[].lastChangeSeconds` | 距上次 UP↔DOWN 切换的秒数（HAProxy `lastchg`） |
+| `truncated` | 可选；server 行超过 200 时按 backend/name 排序截断并置 `true` |
+
+```json
+"proxy": {
+  "endpoint": "default",
+  "available": true,
+  "servers": [
+    {"backend": "app", "name": "s1", "addr": "10.0.0.1:8080",
+     "status": "UP", "checkStatus": "L4OK", "lastChangeSeconds": 3600}
+  ]
+}
+```
+
+只报每个后端 server 的**健康**，不报 backend 汇总、流量和水位：frontend/backend 行、`scur` /
+`qcur` / `stot` / `rate`、`hrsp_*`、`rtime` / `ctime` / `qtime`、`weight`、`downtime`、`chkfail`、
+`check_code` 都不在报文里。需要时按「字段开放」加字段，不另起原语。`proxy` 与 `proxyState` 是两件事：
+前者是后端健康，后者是服务级 active/state。状态值一律原值透传，agent 不翻译、不聚合；UP 的台数由
+控制台统计。只读：agent 只查 `show stat` / `show info`，不执行任何会改变代理状态的命令。
 
 ## 原语：hub → agent
 
@@ -86,7 +127,7 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
 |---|---|---|---|
 | `ping` | 通知 | `{}` | 保活 |
 | `report:now` | 通知 | `{}` | 请立刻报一次：agent 收到就发 `report:os` + `report:bas`。**不带 `id`**——报告本身就是回执，省一次往返 |
-| `report:health` | 通知 | `{}` | 请立刻报一次轻量实例状态：agent 收到就发 agent→hub 的 `report:health`。**不带 `id`**——状态报告本身就是回执。bashub 用它控制运行历史的采样频率与窗口 |
+| `report:health` | 通知 | `{}` | 请立刻报一次健康快照（实例状态与代理后端状态）：agent 收到就发 agent→hub 的 `report:health`。**不带 `id`**——状态报告本身就是回执。bashub 用它控制运行历史的采样频率与窗口 |
 | `log:read` | 请求 | `{instance, from, to, tail?}` | 读 `logs/<farm.server>/console.out` 的第 `from`–`to` 行；`from` / `to` 都省略时，`tail` 指定只取最后 N 行 |
 | `agent:log` | 请求 | `{from, to, tail?}` | 读 basagent 自身的 console 日志；窗口语义与 `log:read` 相同 |
 | `service:start` | 请求 | `{instance}` | 起一个实例 |
@@ -98,7 +139,7 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
 | `migrate:to` | 请求 | `{target, port}` | 探测通过后设置新 target；应答 `result{ok}` 后 follower 断开旧连接并连接 target |
 | `config:refresh` | 通知 | `{}` | hub 配置变更后，agent 重新拉取 server.xml 并重报实例清单 |
 | `micdn:reload` | 请求 | `{}` | agent 用 Project key 从 bashub 拉取 `micdn.xml`，写入 `/var/lib/bas/micdn/micdn.xml` 后触发 root oneshot `basmicdn-apply.service`；helper 校验配置、原子安装并 restart micdn。应答 `result{ok, data:{detail?}}`，失败 `micdn-download-failed` / `micdn-apply-failed`；agent 不写 `/etc/micdn` |
-| `proxy:apply` | 请求 | `{engine, endpoint?}` | `engine` 为 `haproxy` / `nginx`；agent 用 Project token 下载代理 bundle 到私有目录，再通过固定 sudoers 规则触发 `basproxy-apply@<engine>.service`；应答 `result{ok, data:{engine,endpoint,detail}}`。不接受任意命令、路径或 service 名 |
+| `proxy:apply` | 请求 | `{engine, endpoint?}` | `engine` 目前只有 `haproxy`；agent 用 Project token 下载代理 bundle 到私有目录，再通过固定 sudoers 规则触发 `basproxy-apply@haproxy.service`；应答 `result{ok, data:{engine,endpoint,detail}}`。不接受任意命令、路径或 service 名 |
 
 - 动作用**三个原语**而不是一个 `service:control{action}`：白名单落在 `type` 上，信封层就能拒掉不认的
   动作，不必解析 body；将来加动作 = 加一个原语，审计时也一眼看得出干了什么。
@@ -115,7 +156,7 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
   8 KiB，`logTail` 最多 100 行且每行最多 1000 字节；完整日志继续用 `log:read`。
 - `service:*` 的实例名只能是 `server.xml` 里本机声明的 `farm.server`；动作走 basctl 内部的
   start / stop 分支，不拼 shell 命令。动作完成后 agent 重发一次完整快照（`report:os` + `report:bas`），控制台不必等
-  下一轮轻量采样才看到新状态。
+  下一轮 health 采样才看到新状态。
 - `service:*` 必须带合法 `id` 与新鲜的 `at`；同一 `id` 只回放上次结果，不重复执行。WebSocket
   单帧上限为 256 KiB，超过的消息由连接层拒绝。
 - `service:start` / `service:restart` 执行前，agent 先按 `BAS_PRINCIPAL` / `BAS_TOKEN` 拉取一次 `server.xml`；拉取或
@@ -193,14 +234,14 @@ agent 是常驻进程，**任何一条消息都不许让它退出或断连**（�
 | 参数 | 取值 | 在哪 |
 |---|---|---|
 | 完整快照 `report:os` / `report:bas` | 首次连接、`report:now`、实例动作后可触发 | 不在常驻循环中周期重发 |
-| 轻量 health 采样 | 缺省 300s，仅 07:00–22:00（bashub 主机时区） | bashub `hub.xml` 的 `<agent health-interval/health-start/health-end>`（兼容旧 `agent-health-*` 属性）；关闭后不再下发 `report:health` |
+| health 采样（实例 + 代理） | 缺省 300s，仅 07:00–22:00（bashub 主机时区） | bashub `hub.xml` 的 `<agent health-interval/health-start/health-end>`（兼容旧 `agent-health-*` 属性）；关闭后不再下发 `report:health`，代理后端状态也随之停止 |
 | 保活 `ping` | hub 每 60s | bashub `AgentSocketInitializer.HeartbeatInterval` |
 | agent 沉默超时 | 150s | basagent `bas.agent.silentTimeout`（超了重连） |
 | 断线重连 | 10s | basagent `bas.agent.reconnectDelay` |
 | 拨号超时 | 20s | basagent `bas.agent.connectTimeout`（`report` 与重连都不能久等） |
 
-所有采样节拍都由 hub 控制；agent 本地不保存 interval 或时间窗口。`agent-health-*` 的值只在
-bashub 启动时读取，修改后重启 bashub 生效。
+所有采样节拍都由 hub 控制；agent 本地不保存 interval 或时间窗口。代理后端状态不单独配置节拍，
+跟 `report:health` 同拍、同窗口。`agent-health-*` 的值只在 bashub 启动时读取，修改后重启 bashub 生效。
 
 ## 未定
 
