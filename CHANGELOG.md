@@ -1,7 +1,15 @@
 # Changelog
 
-## v0.0.6 (unreleased)
+## v0.0.6 (2026-11-29)
 
+- **代理引擎收敛到 HAProxy**：移除 nginx 的配置发现、`-t` 校验、证书分文件和
+  `basproxy-apply@nginx.service` 授权；`proxy:apply` 只接受 `haproxy`，
+  `report:os.proxy` / `proxyState` 不再带 `nginx`。存量 endpoint 若 `engine='nginx'`
+  会明确报错，需先改为 `haproxy`；旧 nginx 配置不再由 basctl 覆盖。
+- **端点后端健康**：`report:health` 增加 `proxy`（`endpoint/available/servers[]`，
+  每个 server 带 `backend/name/addr/status/checkStatus/lastChangeSeconds`），数据来自
+  生成的 HAProxy `stats socket /run/haproxy-bas.sock`；socket 缺失或读不到时
+  `available:false`。bashub 0.0.9 保存最新快照并在项目/节点页展示。
 - **上报 micdn 版本**：`report:os` / `report:health` 的 `micdn` 增加 `version`（读 `micdn --version` 的 `Micdn <version>`，与其他服务版本同一口径）；没装或读不到时留空，控制台按“版本未上报”显示。
 
 ## v0.0.5 (2026-11-25)
