@@ -50,6 +50,10 @@ stats socket /run/haproxy-bas.sock mode 660 level user user bas group beangle
 - 配套 bashub 0.0.9 保存每个 `(project, 节点 IP)` 的最新快照，并在项目详情、
   在线节点和手机项目概览展示 `x/y 后端 UP`；旧 hub 会忽略 `proxy` 字段。
   旧代理 bundle 没有 stats socket，需要重新应用一次代理才会出现数据。
+- 手工维护 HAProxy 的节点不经过 `proxy:apply`：`touch` 一个空的
+  `/var/lib/bas/proxy/haproxy.applied`（`bas:beangle 0600`）即可让 agent 上报。
+  该文件只表示“已应用”，不携带 endpoint 名；旧的 `haproxy.endpoint` 是临时请求文件，
+  不再作为健康标记，升级时直接删除或改名为 `haproxy.applied`。
 
 ## micdn 版本
 
@@ -63,7 +67,8 @@ stats socket /run/haproxy-bas.sock mode 660 level user user bas group beangle
 3. `systemctl daemon-reload && systemctl restart basagent`；
 4. 确认 `/etc/sudoers.d/basproxy` 只授权
    `basproxy-apply@haproxy.service`，没有 nginx 行；
-5. 重新应用一次代理，生成新的 `haproxy.cfg`（包含 stats socket）；
+5. 重新应用一次代理，生成新的 `haproxy.cfg`（包含 stats socket）；手工维护 HAProxy 的
+   节点 `touch /var/lib/bas/proxy/haproxy.applied`（空文件，`bas:beangle 0600`）；
 6. 验证版本：
 
    ```sh
@@ -74,7 +79,7 @@ stats socket /run/haproxy-bas.sock mode 660 level user user bas group beangle
 ## 验证
 
 ```text
-dub test：156 passed
+dub test：157 passed
 release 构建：通过
 basctl version：basctl 0.0.6
 basagent version：basagent 0.0.6

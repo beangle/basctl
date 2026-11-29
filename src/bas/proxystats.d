@@ -27,7 +27,7 @@ import core.time : seconds;
 import std.algorithm : sort;
 import std.array : appender;
 import std.conv : to;
-import std.file : exists, readText;
+import std.file : exists;
 import std.json : JSONType, JSONValue;
 import std.path : buildPath;
 import std.socket : AddressFamily, Socket, SocketOption, SocketOptionLevel, SocketType, UnixAddress;
@@ -49,34 +49,26 @@ private struct ProxyServer {
 /**
  * `report:health.proxy`：
  *
- * - 本机没有应用过代理（`$BAS_HOME/proxy/haproxy.endpoint` 不存在）→ `null`，报文里不带这个字段；
- * - 应用过但 socket 不在/读不到 → `{endpoint, available:false}`；
- * - 读到 → `{endpoint, available:true, servers:[...]}`。
+ * - 本机没有应用过代理（`$BAS_HOME/proxy/haproxy.applied` 不存在）→ `null`，报文里不带这个字段；
+ * - 应用过但 socket 不在/读不到 → `{available:false}`；
+ * - 读到 → `{available:true, servers:[...]}`。
+ *
+ * `haproxy.applied` 是空文件，只表示“本机成功应用过代理”，不携带 endpoint 名；
+ * 健康数据按节点统计，不做域名维度。
  */
 JSONValue proxyHealthReport(string basHome) {
-  auto endpointFile = buildPath(basHome, "proxy", "haproxy.endpoint");
-  if (!exists(endpointFile))
+  auto appliedFile = buildPath(basHome, "proxy", "haproxy.applied");
+  if (!exists(appliedFile))
     return JSONValue(null);
 
-  string endpoint;
-  try
-    endpoint = readText(endpointFile).strip;
-  catch (Exception)
-    return JSONValue(null);
-  if (endpoint.length == 0)
-    return JSONValue(null);
-
-  JSONValue body = [
-    "endpoint": JSONValue(endpoint),
-    "available": JSONValue(false)
-  ];
+  JSONValue body = ["available": JSONValue(false)];
   if (!exists(proxyStatsSocket))
     return body;
   try {
     auto text = queryStats(proxyStatsSocket);
     if (text.indexOf("pxname") < 0)
       return body;
-    body = proxyHealthFromStats(endpoint, text);
+    body = proxyHealthFromStats(text);
   } catch (Exception) {
     // socket 存在但连不上/读不到：保持 available:false，不把失败伪装成“没有后端”。
   }
@@ -84,11 +76,10 @@ JSONValue proxyHealthReport(string basHome) {
 }
 
 /// 把 `show stat` 的 CSV 转成 `proxy` 对象；单独暴露出来便于测试。
-JSONValue proxyHealthFromStats(string endpoint, string text) {
+JSONValue proxyHealthFromStats(string text) {
   bool truncated;
   auto servers = parseServers(text, truncated);
   JSONValue body = [
-    "endpoint": JSONValue(endpoint),
     "available": JSONValue(true),
     "servers": JSONValue(servers)
   ];

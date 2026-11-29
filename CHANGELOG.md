@@ -9,7 +9,9 @@
 - **端点后端健康**：`report:health` 增加 `proxy`（`endpoint/available/servers[]`，
   每个 server 带 `backend/name/addr/status/checkStatus/lastChangeSeconds`），数据来自
   生成的 HAProxy `stats socket /run/haproxy-bas.sock`；socket 缺失或读不到时
-  `available:false`。bashub 0.0.9 保存最新快照并在项目/节点页展示。
+  `available:false`。应用成功会写持久的空标记 `proxy/haproxy.applied`；手工维护
+  HAProxy 的节点 `touch` 该文件即可上报，文件不携带 endpoint 名。`proxy/haproxy.endpoint`
+  是临时请求文件，不再作为健康标记。bashub 0.0.9 保存最新快照并在项目/节点页展示。
 - **上报 micdn 版本**：`report:os` / `report:health` 的 `micdn` 增加 `version`（读 `micdn --version` 的 `Micdn <version>`，与其他服务版本同一口径）；没装或读不到时留空，控制台按“版本未上报”显示。
 
 ## v0.0.5 (2026-11-25)

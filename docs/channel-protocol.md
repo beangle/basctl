@@ -62,7 +62,7 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
 | `hello` | 通知 | `{host, basctl, basHome, bas, supports[]}`：连上后的第一条，见下「能力协商」（`basctl` 字段沿用原协议名，值是同包的发行版本） |
 | `report:os` | 通知 | `{os:{name,prettyName,id,versionId,kernel,arch}, cpu:{cores,model,load1,load5,load15}, mem:{total,available}, disk:[{mount,total,available}], proxy:{haproxy}, proxyState:{haproxy:{active,state}}, micdn:{active,state}}`；proxy 是节点上 `haproxy -v` 的版本，未安装为空串；proxyState/micdn 来自 `systemctl is-active`，取不到为 `unknown` |
 | `report:bas` | 通知 | `{instances:[...], declared:[...]}`：`instances` 是活着的实例，每项与 `server.info` 的 `[server]` 同构（`id/pid/engine/httpPort/started` + `webapps[]`）；`declared` 是本机 `server.xml` 声明的可操作实例（`id/engine/httpPort?/webapps[]`） |
-| `report:health` | 通知 | `{servers:[{id,state,rssBytes?}], proxy?:{endpoint,available,servers[]}, micdn:{active,state}, proxyState:{...}}`：响应 hub 的 `report:health`；应用节点报实例状态，代理节点报所代理的后端服务器健康，双角色两者都报。不带完整 OS、磁盘与 webapps 明细，字段见下「健康快照」 |
+| `report:health` | 通知 | `{servers:[{id,state,rssBytes?}], proxy?:{available,servers[]}, micdn:{active,state}, proxyState:{...}}`：响应 hub 的 `report:health`；应用节点报实例状态，代理节点报所代理的后端服务器健康，双角色两者都报。不带完整 OS、磁盘与 webapps 明细，字段见下「健康快照」 |
 | `pong` | 通知 | `{}`：保活应答 |
 | `result` | 应答 | `{ok:bool, data?, error?}`：对所有带 `id` 请求的应答；失败时也可带限长后的 `data` 供排错 |
 | `recommend` | 通知 | 旧协议，保留兼容；新 agent 不发送 |
@@ -87,15 +87,16 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
 （`servers`），代理节点报它所代理的每个后端服务器的健康（`proxy`），两种角色都有的机器两份都报，
 一次采集、一条报文。`proxy` 同样是整份替换：本次没出现的 backend/server 不得从上一份补回来。
 
-`proxy` 只在本机应用过代理配置时出现（读 `proxy/<engine>.endpoint`）；没有应用代理的节点不带这个
+`proxy` 只在本机应用过代理配置时出现：读持久的空文件 `proxy/<engine>.applied`（只表示“已应用”，
+不携带 endpoint 名）。`proxy/<engine>.endpoint` 是 `proxy:apply` 的临时请求文件，不作为健康标记。
+没有应用代理的节点不带这个
 字段。数据来自 `/run/haproxy-bas.sock`（生成的 haproxy.cfg 中 `stats socket` 的固定路径，`level user`
 只读），agent 只发 `show stat`；socket 不在或读不到时 `available:false`。`servers` 按 `backend`、
-`name` 排序。以下字段都在 `proxy` 内；有 `proxy` 就必有 `endpoint` 和 `available`：
+`name` 排序。以下字段都在 `proxy` 内；有 `proxy` 就必有 `available`：
 
 | 字段 | 说明 |
 |---|---|
-| `endpoint` | 本机已应用的 endpoint 名 |
-| `available` | stats socket 是否可读；`false` 时只带 `endpoint`，不带 `servers`，控制台显示「统计不可用」 |
+| `available` | stats socket 是否可读；`false` 时不带 `servers`，控制台显示「统计不可用」 |
 | `servers[].backend` | HAProxy backend 名；hub 用它映射到上下文 |
 | `servers[].name` | server 名 |
 | `servers[].addr` | `address:port`，IPv6 带方括号 |
@@ -106,7 +107,6 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
 
 ```json
 "proxy": {
-  "endpoint": "default",
   "available": true,
   "servers": [
     {"backend": "app", "name": "s1", "addr": "10.0.0.1:8080",

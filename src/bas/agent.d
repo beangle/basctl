@@ -1368,6 +1368,17 @@ string proxyApplyResult(ref AgentContext ctx, string id, ref JSONValue body) {
     detail = output;
   }
   auto ok = status == 0 && detail.length >= 2 && detail[0 .. 2] == "ok";
+  if (ok) {
+    // `.endpoint` 是本次 apply 的临时请求文件（scope exit 会删）；健康上报只需要
+    // “本机成功应用过代理”这一布尔事实，写空文件 `.applied`，不存 endpoint 名。
+    auto appliedFile = buildPath(dir, engine ~ ".applied");
+    try {
+      write(appliedFile, "");
+      setPrivateFile(appliedFile);
+    } catch (Exception e) {
+      logWarn("agent: write proxy applied marker failed: %s", e.msg);
+    }
+  }
   JSONValue data = ["engine": JSONValue(engine), "endpoint": JSONValue(endpoint),
       "detail": JSONValue(detail.strip)];
   if (!ok)
