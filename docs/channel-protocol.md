@@ -10,6 +10,8 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
 - **字段开放**：每个原语内部只定义必需字段，加字段不算协议变更，读方忽略不认识的字段。这条沿用
   `server.info` 的老约定（[server-info.md](server-info.md)：「不认识的键与分节保留但不解释」）。
 
+完整报文样例见 [report-bas-health.md](report-bas-health.md)。
+
 ## 端点与鉴权
 
 | 项 | 取值 |

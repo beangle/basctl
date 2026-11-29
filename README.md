@@ -23,6 +23,7 @@ instances by farm and provides status, configuration checks, and firewall helper
 | [docs/basagent.md](docs/basagent.md) | basagent: remote execution client, config delivery, proxy apply, micdn reload |
 | [docs/channel.md](docs/channel.md) | basagent to bashub reporting and control channel |
 | [docs/channel-protocol.md](docs/channel-protocol.md) | Control-channel protocol and extension rules |
+| [docs/report-bas-health.md](docs/report-bas-health.md) | `report:bas` / `report:health` message samples |
 | [scripts/README.md](scripts/README.md) | deb / rpm packaging |
 | [docs/release-0.0.6.md](docs/release-0.0.6.md) | Current release notes |
 
