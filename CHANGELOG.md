@@ -12,6 +12,8 @@
   `available:false`。应用成功会写持久的空标记 `proxy/haproxy.applied`；手工维护
   HAProxy 的节点 `touch` 该文件即可上报，文件不携带 endpoint 名。`proxy/haproxy.endpoint`
   是临时请求文件，不再作为健康标记。bashub 0.0.9 保存最新快照并在项目/节点页展示。
+  HAProxy 3.4 的 `show stat` 可能把 server 的 `addr` 留空，agent 会再用只读的
+  `show servers state` 的 `srv_addr/srv_port` 补全地址。
 - **上报 micdn 版本**：`report:os` / `report:health` 的 `micdn` 增加 `version`（读 `micdn --version` 的 `Micdn <version>`，与其他服务版本同一口径）；没装或读不到时留空，控制台按“版本未上报”显示。
 
 ## v0.0.5 (2026-11-25)

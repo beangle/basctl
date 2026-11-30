@@ -79,7 +79,7 @@ stats socket /run/haproxy-bas.sock mode 660 level user user bas group beangle
 ## 验证
 
 ```text
-dub test：157 passed
+dub test：158 passed
 release 构建：通过
 basctl version：basctl 0.0.6
 basagent version：basagent 0.0.6

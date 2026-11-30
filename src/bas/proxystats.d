@@ -25,7 +25,7 @@ module bas.proxystats;
 
 import core.time : seconds;
 import std.algorithm : sort;
-import std.array : appender;
+import std.array : appender, split;
 import std.conv : to;
 import std.file : exists;
 import std.json : JSONType, JSONValue;
@@ -68,7 +68,15 @@ JSONValue proxyHealthReport(string basHome) {
     auto text = queryStats(proxyStatsSocket);
     if (text.indexOf("pxname") < 0)
       return body;
-    body = proxyHealthFromStats(text);
+    // HAProxy 3.4 的 show stat 可能把 server 的 addr 留空；show servers state
+    // 里有 srv_addr/srv_port，用它补地址，状态仍以 show stat 为准。
+    string stateText;
+    try
+      stateText = queryStats(proxyStatsSocket, "show servers state\n");
+    catch (Exception) {
+      // 旧版本或权限不足时退回 show stat 的 addr。
+    }
+    body = proxyHealthFromStats(text, stateText);
   } catch (Exception) {
     // socket 存在但连不上/读不到：保持 available:false，不把失败伪装成“没有后端”。
   }
@@ -76,9 +84,12 @@ JSONValue proxyHealthReport(string basHome) {
 }
 
 /// 把 `show stat` 的 CSV 转成 `proxy` 对象；单独暴露出来便于测试。
-JSONValue proxyHealthFromStats(string text) {
+/// `serverState` 是 `show servers state` 的原文，可用来补空的 `addr`。
+JSONValue proxyHealthFromStats(string text, string serverState = "") {
   bool truncated;
   auto servers = parseServers(text, truncated);
+  if (serverState.length > 0)
+    fillMissingAddresses(servers, serverState);
   JSONValue body = [
     "available": JSONValue(true),
     "servers": JSONValue(servers)
@@ -88,12 +99,56 @@ JSONValue proxyHealthFromStats(string text) {
   return body;
 }
 
-private string queryStats(string path) {
+/// 用 `show servers state` 的 srv_addr/srv_port 补 `show stat` 里空的地址。
+private void fillMissingAddresses(ref JSONValue[] servers, string text) {
+  string[] header;
+  string[string] addresses;
+  foreach (lineText; text.split('\n')) {
+    auto trimmed = lineText.strip;
+    if (trimmed.length == 0)
+      continue;
+    if (trimmed.length > 0 && trimmed[0] == '#') {
+      if (header.length == 0)
+        header = trimmed[1 .. $].strip.split;
+      continue;
+    }
+    if (header.length == 0)
+      continue;
+    auto row = trimmed.split;
+    auto beName = columnOf(header, "be_name");
+    auto srvName = columnOf(header, "srv_name");
+    auto addr = columnOf(header, "srv_addr");
+    auto port = columnOf(header, "srv_port");
+    if (beName < 0 || srvName < 0 || addr < 0)
+      continue;
+    auto backend = valueOf(row, beName);
+    auto name = valueOf(row, srvName);
+    auto host = valueOf(row, addr);
+    if (backend.length == 0 || name.length == 0 || host.length == 0 || host == "-")
+      continue;
+    auto textPort = valueOf(row, port);
+    auto address = host.indexOf(":") >= 0 && !(host.length > 0 && host[0] == '[') ? "[" ~ host ~ "]" : host;
+    if (textPort.length > 0 && textPort != "-" && textPort != "0")
+      address ~= ":" ~ textPort;
+    addresses[backend ~ "\0" ~ name] = address;
+  }
+  foreach (ref server; servers) {
+    auto backend = server["backend"].type == JSONType.string ? server["backend"].str : "";
+    auto name = server["name"].type == JSONType.string ? server["name"].str : "";
+    auto current = server["addr"].type == JSONType.string ? server["addr"].str : "";
+    if (current.length > 0)
+      continue;
+    if (auto found = (backend ~ "\0" ~ name) in addresses)
+      server["addr"] = JSONValue(*found);
+  }
+}
+
+private string queryStats(string path, string command = "show stat\n") {
   auto socket = new Socket(AddressFamily.UNIX, SocketType.STREAM);
   scope (exit) socket.close();
   socket.setOption(SocketOptionLevel.SOCKET, SocketOption.RCVTIMEO, 2.seconds);
   socket.connect(new UnixAddress(path));
-  socket.send("show stat\n");
+  socket.send(command);
 
   ubyte[16384] buffer;
   string output;

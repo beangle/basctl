@@ -66,6 +66,17 @@ import std.uuid : randomUUID;
   assert(servers[1]["lastChangeSeconds"].integer == 120);
 }
 
+@("proxyHealthFromStats fills an empty addr from show servers state") unittest {
+  auto body = proxyHealthFromStats(
+      "# pxname,svname,status,check_status,lastchg,addr,type\n"
+      ~ "bas_platform,127_0_0_1_9980,UP,L4OK,85121,,2\n",
+      "1\n# be_id be_name srv_id srv_name srv_addr srv_op_state srv_port\n"
+      ~ "1 bas_platform 1 127_0_0_1_9980 127.0.0.1 0 9980\n");
+  auto servers = body["servers"].array;
+  assert(servers.length == 1);
+  assert(servers[0]["addr"].str == "127.0.0.1:9980");
+}
+
 @("proxyHealthFromStats parses quoted server names and running check markers") unittest {
   auto body = proxyHealthFromStats("# pxname,svname,status,check_status,lastchg,addr,type\n"
       ~ "app,\"s,1\",UP,\"* L7OK\",10,10.0.0.1:8080,2\n");

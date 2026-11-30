@@ -101,7 +101,7 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
 | `available` | stats socket 是否可读；`false` 时不带 `servers`，控制台显示「统计不可用」 |
 | `servers[].backend` | HAProxy backend 名；hub 用它映射到上下文 |
 | `servers[].name` | server 名 |
-| `servers[].addr` | `address:port`，IPv6 带方括号 |
+| `servers[].addr` | `address:port`，IPv6 带方括号；HAProxy 3.4 的 `show stat` 留空时用 `show servers state` 的 `srv_addr/srv_port` 补全 |
 | `servers[].status` | UP / DOWN / MAINT / NOLB / DRAIN 等，原值透传 |
 | `servers[].checkStatus` | 最后一次健康检查结果，如 `L4OK` / `L4CON` / `L7OK` / `L7STS`；检查进行中可能带 `* ` 前缀，原值透传 |
 | `servers[].lastChangeSeconds` | 距上次 UP↔DOWN 切换的秒数（HAProxy `lastchg`） |
