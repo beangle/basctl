@@ -17,8 +17,9 @@
 /**
  * 读取 HAProxy stats socket，生成 `report:health.proxy`。
  *
- * 只读：只发 `show stat`，不执行任何会改变代理状态的命令。socket 由 bashub 生成的
- * `haproxy.cfg` 里的 `stats socket` 提供，固定路径见 {@link proxyStatsSocket}。
+ * 只读：只发 `show stat` / `show servers state`，不执行任何会改变代理状态的命令。
+ * socket 由 bashub 生成的 `haproxy.cfg` 里的 `stats socket` 提供，固定路径见
+ * {@link proxyStatsSocket}。
  * 取不到就报 `available:false`，不伪造后端状态。
  */
 module bas.proxystats;

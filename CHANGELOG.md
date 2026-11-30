@@ -1,12 +1,12 @@
 # Changelog
 
-## v0.0.6 (2026-11-29)
+## v0.0.6 (2026-11-30)
 
 - **代理引擎收敛到 HAProxy**：移除 nginx 的配置发现、`-t` 校验、证书分文件和
   `basproxy-apply@nginx.service` 授权；`proxy:apply` 只接受 `haproxy`，
   `report:os.proxy` / `proxyState` 不再带 `nginx`。存量 endpoint 若 `engine='nginx'`
   会明确报错，需先改为 `haproxy`；旧 nginx 配置不再由 basctl 覆盖。
-- **端点后端健康**：`report:health` 增加 `proxy`（`endpoint/available/servers[]`，
+- **端点后端健康**：`report:health` 增加 `proxy`（`available/servers[]`，
   每个 server 带 `backend/name/addr/status/checkStatus/lastChangeSeconds`），数据来自
   生成的 HAProxy `stats socket /run/haproxy-bas.sock`；socket 缺失或读不到时
   `available:false`。应用成功会写持久的空标记 `proxy/haproxy.applied`；手工维护
@@ -14,6 +14,8 @@
   是临时请求文件，不再作为健康标记。bashub 0.0.9 保存最新快照并在项目/节点页展示。
   HAProxy 3.4 的 `show stat` 可能把 server 的 `addr` 留空，agent 会再用只读的
   `show servers state` 的 `srv_addr/srv_port` 补全地址。
+- **磁盘监控排除 /boot**：`report:os.disk` 不再上报 `/boot` 及 `/boot/*` 挂载点；
+  系统启动分区不再挤占业务容量视图。
 - **上报 micdn 版本**：`report:os` / `report:health` 的 `micdn` 增加 `version`（读 `micdn --version` 的 `Micdn <version>`，与其他服务版本同一口径）；没装或读不到时留空，控制台按“版本未上报”显示。
 
 ## v0.0.5 (2026-11-25)
@@ -24,7 +26,6 @@
 - **修复安装包 basctl.env**：DEB/RPM 在 `/etc/bas/conf/basctl.env` 缺失或为空时从
   `/usr/share/bas/basctl.env` 初始化，模板缺失则安装失败；DEB 构建阶段先确认模板已
   暂存且非空，避免产出不完整安装包。
-- **磁盘监控排除 /boot**：`report:os.disk` 不再上报 `/boot` 及 `/boot/*` 挂载点；控制台按挂载路径显示总容量/可用容量。
 - **移除过时 sudoers requiretty 设置**：新版 sudo（如 Ubuntu 26）已不识别
   `!requiretty`，会报 `unknown setting`；`/etc/sudoers.d/basproxy` 不再写该行，
   现代 sudo 默认不要求 TTY。
@@ -61,7 +62,6 @@
 - **agent 可无 server.xml 运行**：`basagent pull` 发现远端配置没有本机 bas server 时，不安装
   server.xml（并清理无效的旧空文件）；`basagent.service` 不再要求该文件存在，micdn/proxy 节点
   可以只保留 agent 身份与通道。
-- **磁盘监控排除 /boot**：`report:os.disk` 不再上报 `/boot` 及 `/boot/*` 挂载点；控制台按挂载路径显示总容量/可用容量。
 - **移除过时 sudoers requiretty 设置**：新版 sudo（如 Ubuntu 26）已不识别 `!requiretty`，会报
   `unknown setting`；`/etc/sudoers.d/basproxy` 不再写该行，现代 sudo 默认不要求 TTY。
 - **安装包补齐 basctl.env**：DEB/RPM 仍把模板装到 `/usr/share/bas/basctl.env`，`postinst/%post`

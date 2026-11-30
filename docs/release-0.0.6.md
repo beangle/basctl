@@ -1,6 +1,6 @@
 # Release 0.0.6
 
-发布日期：2026-11-29
+发布日期：2026-11-30
 计划 tag：`v0.0.6`
 
 本版本把代理引擎收敛到 HAProxy，并让 basagent 通过 HAProxy stats socket
@@ -33,7 +33,6 @@ stats socket /run/haproxy-bas.sock mode 660 level user user bas group beangle
 
 ```json
 {
-  "endpoint": "default",
   "available": true,
   "servers": [
     {"backend": "app", "name": "s1", "addr": "10.0.0.11:8080",
@@ -44,7 +43,8 @@ stats socket /run/haproxy-bas.sock mode 660 level user user bas group beangle
 
 - 本机没有应用代理时不带 `proxy`；应用过但 socket 缺失/读不到时
   `available:false`，控制台显示「统计不可用」。
-- agent 只发 `show stat`，不执行任何会改变代理状态的命令；取不到的字段不伪造。
+- agent 只发 `show stat` / `show servers state` 等只读查询，不执行任何会改变代理状态的命令；
+  取不到的字段不伪造。
 - 单个 server 的指标只保留 `status` / `checkStatus` / `lastChangeSeconds`，
   不采集流量、队列或速率。
 - 配套 bashub 0.0.9 保存每个 `(project, 节点 IP)` 的最新快照，并在项目详情、
@@ -59,6 +59,10 @@ stats socket /run/haproxy-bas.sock mode 660 level user user bas group beangle
 
 `report:os` / `report:health` 的 `micdn` 增加 `version`，读取
 `micdn --version` 的 `Micdn <version>`；没装或读不到时留空。
+
+## 磁盘监控
+
+`report:os.disk` 不再上报 `/boot` 及 `/boot/*` 挂载点，避免系统启动分区挤占业务容量视图。
 
 ## 升级
 

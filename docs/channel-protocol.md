@@ -62,9 +62,9 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
 | 原语 | 类别 | body |
 |---|---|---|
 | `hello` | 通知 | `{host, basctl, basHome, bas, supports[]}`：连上后的第一条，见下「能力协商」（`basctl` 字段沿用原协议名，值是同包的发行版本） |
-| `report:os` | 通知 | `{os:{name,prettyName,id,versionId,kernel,arch}, cpu:{cores,model,load1,load5,load15}, mem:{total,available}, disk:[{mount,total,available}], proxy:{haproxy}, proxyState:{haproxy:{active,state}}, micdn:{active,state}}`；proxy 是节点上 `haproxy -v` 的版本，未安装为空串；proxyState/micdn 来自 `systemctl is-active`，取不到为 `unknown` |
+| `report:os` | 通知 | `{os:{name,prettyName,id,versionId,kernel,arch}, cpu:{cores,model,load1,load5,load15}, mem:{total,available}, disk:[{mount,total,available}], proxy:{haproxy}, proxyState:{haproxy:{active,state}}, micdn:{active,state,version?}}`；proxy 是节点上 `haproxy -v` 的版本，未安装为空串；proxyState/micdn 来自 `systemctl is-active`，取不到为 `unknown`；micdn 装了的话带 `version` |
 | `report:bas` | 通知 | `{instances:[...], declared:[...]}`：`instances` 是活着的实例，每项与 `server.info` 的 `[server]` 同构（`id/pid/engine/httpPort/started` + `webapps[]`）；`declared` 是本机 `server.xml` 声明的可操作实例（`id/engine/httpPort?/webapps[]`） |
-| `report:health` | 通知 | `{servers:[{id,state,rssBytes?}], proxy?:{available,servers[]}, micdn:{active,state}, proxyState:{...}}`：响应 hub 的 `report:health`；应用节点报实例状态，代理节点报所代理的后端服务器健康，双角色两者都报。不带完整 OS、磁盘与 webapps 明细，字段见下「健康快照」 |
+| `report:health` | 通知 | `{servers:[{id,state,rssBytes?}], proxy?:{available,servers[]}, micdn:{active,state,version?}, proxyState:{...}}`：响应 hub 的 `report:health`；应用节点报实例状态，代理节点报所代理的后端服务器健康，双角色两者都报。不带完整 OS、磁盘与 webapps 明细，字段见下「健康快照」 |
 | `pong` | 通知 | `{}`：保活应答 |
 | `result` | 应答 | `{ok:bool, data?, error?}`：对所有带 `id` 请求的应答；失败时也可带限长后的 `data` 供排错 |
 | `recommend` | 通知 | 旧协议，保留兼容；新 agent 不发送 |
@@ -81,7 +81,7 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
   hub 不必关心顺序。`report:health` 只覆盖健康快照（实例状态与代理后端状态），不影响已缓存的
   完整快照。
 - 缺的字段就是「本机取不到」（比如 Windows 开发机上没有 `/proc`），**不伪造**；控制台按「不可用」
-  渲染。
+  渲染。`/boot` 与 `/boot/*` 属于系统启动分区，不进入 `disk` 容量统计。
 
 ### 健康快照（`report:health`）
 
@@ -93,7 +93,7 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
 不携带 endpoint 名）。`proxy/<engine>.endpoint` 是 `proxy:apply` 的临时请求文件，不作为健康标记。
 没有应用代理的节点不带这个
 字段。数据来自 `/run/haproxy-bas.sock`（生成的 haproxy.cfg 中 `stats socket` 的固定路径，`level user`
-只读），agent 只发 `show stat`；socket 不在或读不到时 `available:false`。`servers` 按 `backend`、
+只读），agent 只发 `show stat` / `show servers state`；socket 不在或读不到时 `available:false`。`servers` 按 `backend`、
 `name` 排序。以下字段都在 `proxy` 内；有 `proxy` 就必有 `available`：
 
 | 字段 | 说明 |
@@ -121,7 +121,7 @@ basagent 与 bashub 之间那条 WebSocket 连接上说什么、怎么说。**�
 `qcur` / `stot` / `rate`、`hrsp_*`、`rtime` / `ctime` / `qtime`、`weight`、`downtime`、`chkfail`、
 `check_code` 都不在报文里。需要时按「字段开放」加字段，不另起原语。`proxy` 与 `proxyState` 是两件事：
 前者是后端健康，后者是服务级 active/state。状态值一律原值透传，agent 不翻译、不聚合；UP 的台数由
-控制台统计。只读：agent 只查 `show stat` / `show info`，不执行任何会改变代理状态的命令。
+控制台统计。只读：agent 只查 `show stat` / `show servers state`，不执行任何会改变代理状态的命令。
 
 ## 原语：hub → agent
 

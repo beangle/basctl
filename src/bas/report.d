@@ -432,7 +432,7 @@ private long[string] memInfo() {
   return mem;
 }
 
-/** `disk`：每个真实挂载点的总量与可用量，单位字节；取不到就是空数组。 */
+/** `disk`：每个真实挂载点的总量与可用量，单位字节；排除 /boot，取不到就是空数组。 */
 private JSONValue[] diskFields() {
   import std.algorithm : startsWith;
   JSONValue[] disks;
