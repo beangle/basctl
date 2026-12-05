@@ -17,6 +17,8 @@ Tomcat/引擎 jar；同时补上 basctl init 和 DEB/RPM 的 `engines` 目录。
   - 完成后原子 `rename`；成品目录和文件只读（`0555/0444`）。
 - 进程崩溃留下的 `.tmp-*` 由下一个持锁进程清理；`flock` 在进程退出时由内核释放，
   不会留下永久死锁。
+- `engines/.tomcat-<version>.lock` 是零字节的 flock 锚点，会一直保留；它不代表构建未完成，
+  也不代表仍被锁定，不要删除（删除会破坏等待者/新进程的互斥）。看到 `.tmp-*` 才是异常残留。
 - 缓存保留完整 Tomcat jar；`--jsp=false` 的实例不链接 `jsp-api`、`jasper`、`ecj` 等。
 
 ## 引擎/驱动 jar

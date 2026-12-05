@@ -221,6 +221,9 @@ sed 's/\x00/\n/g' /tmp/entry.argv     # 查看写出的最终启动命令
   `conf/{catalina.properties,web.xml,server.xml}`。每次启动准备都会清空 `<base>/temp` 与
   `<base>/work`；`webapps`、`logs` 与运行信息不会被覆盖。缓存成品是只读目录，清理旧版本时
   先 `chmod -R u+w engines/tomcat-<version>` 再删除。
+  `engines/.tomcat-<version>.lock` 是零字节的 flock 锚点，构建结束后仍会保留；文件存在
+  不代表构建未完成或仍被锁定，锁会随进程退出由内核释放。不要删除它，否则等待中的进程和
+  新进程可能锁到不同 inode，互斥就失效了。
   `--jsp=true|false` 控制实例是否链接 jasper/ecj；`--listener=class[:k=v;...]` 追加 Server 级
   Listener。引擎 classpath 里位于本地 Maven 仓库的 release jar 链接进实例 `lib`，SNAPSHOT/临时
   路径仍复制。
