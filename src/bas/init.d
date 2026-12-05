@@ -29,8 +29,8 @@ module bas.init;
 
 import bas.fsutil : setExecutable;
 
-import std.conv : to;
-import std.file : exists, getcwd, mkdirRecurse, write;
+import std.conv : octal, to;
+import std.file : exists, getcwd, mkdirRecurse, setAttributes, write;
 import std.path : absolutePath, buildPath;
 import std.process : environment;
 import std.stdio : stderr, writeln;
@@ -77,6 +77,10 @@ InitResult installScripts(string workdir, bool force = false, bool dryRun = fals
   if (!dryRun) {
     mkdirRecurse(binDir);
     mkdirRecurse(buildPath(workdir, "conf"));
+    // 共享引擎缓存只建父目录；具体版本目录由 make 首次使用时创建。
+    auto engines = buildPath(workdir, "engines");
+    mkdirRecurse(engines);
+    setAttributes(engines, cast(uint) octal!750);
   }
   foreach (name; scriptNames) {
     auto target = buildPath(binDir, name);
@@ -151,7 +155,8 @@ int runInit(string[] args) {
 void initUsage() {
   stderr.writeln("Usage: basctl init [--force] [--dry-run] [workdir]");
   stderr.writeln("  Install the control scripts (env.sh, bas.sh, start.sh, stop.sh,");
-  stderr.writeln("  restart.sh) into <workdir>/bin and create <workdir>/conf. BAS_PRINCIPAL/");
+  stderr.writeln("  restart.sh) into <workdir>/bin and create <workdir>/conf and <workdir>/engines.");
+  stderr.writeln("  BAS_PRINCIPAL/");
   stderr.writeln("  BAS_TOKEN are read from /etc/bas/conf/basctl.env; init never writes it.");
   stderr.writeln("  Existing scripts are kept unless --force is given. <workdir> defaults");
   stderr.writeln("  to $BAS_HOME (or the current directory).");

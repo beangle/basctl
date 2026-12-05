@@ -16,6 +16,29 @@ basctl start all --port-range=21000-21999   # <server http="0"> 的实例改在�
 
 ## 流程
 
+端到端控制流：
+
+```text
+basctl start
+  → 选实例 / 定端口
+  → 写 servers/<farm.server>/launch.jstart
+  → jstart resolve
+  → jstart run launch.jstart
+       → 解析 launch.jstart
+       → 写 engine-deps.classpath / engine-app.classpath
+       → 执行 [engine] init：
+            basctl make <type> --base=... --engine-classpath-file=...
+       → make 写 jstart.argv
+       → jstart 删除临时 classpath 文件
+       → exec jstart.argv 里的最终容器命令
+  → basctl 确认端口已 LISTEN、把 pid 写进 server.info
+```
+
+`launch.jstart` 不会传给 `make`；jstart 读它，再把解析结果拆成 `--base`、`--entry`、
+`--engine-classpath-file`、`--app-classpath-file`、`--local-repo`、`--entry-out` 等参数调用
+`[engine] init`。`make` 完成后控制权回到 jstart，最终 exec 的是容器进程；basctl 只负责启动确认和
+PID 记录。
+
 1. **选实例**：从 `<farms>` 中挑出匹配 pattern（farm 名 / `farm.server` / `all`）、且
    `<server>` 所属 host 在本机的实例；
 2. **重建实例目录并定端口**：对未运行的实例先删除整个 `servers/<farm.server>/`
@@ -28,11 +51,12 @@ basctl start all --port-range=21000-21999   # <server http="0"> 的实例改在�
 3. **解析 webapp**：沿用 `make` / `resolve` 的语义（`gav://`、http(s) 直链、本地路径；SNAPSHOT 不再读取本地 webapps 覆盖）；失败写 `servers/<farm.server>/error` 并跳过该实例；
 4. **生成 spec**：`servers/<farm.server>/launch.jstart`——一个 `<server>` 一份 spec（一个 JVM），
    并按 `<engine type>` 把 `[engine] init` 写成对应 creator 的 `make <type>` 命令行
-   （`tomcat-server` / `tomcat` / `undertow` / `jetty`，与 type 同名）；
+   （`tomcat-server` / `tomcat` / `undertow` / `jetty`，与 type 同名；`tomcat-server` 带上
+   `--version=<engine version>`）；
 5. **`jstart resolve <spec>`**：校验 spec 与各 webapp 的依赖齐备，失败即不启动该实例；
 6. **后台 `jstart run <spec>`**：jstart 先运行 `[engine] init` → creator 准备容器环境
-   （`tomcat-server`：解压并裁剪 Tomcat、逐 webapp 解压 docBase、生成容器 `server.xml`；
-   嵌入式：解压单个 webapp 并拼出内嵌容器启动命令）并写出最终启动命令，jstart
+   （`tomcat-server`：准备共享只读 Tomcat 缓存、链实例 `lib/bin`、逐 webapp 解压 docBase、
+   生成容器 `server.xml`；嵌入式：解压单个 webapp 并拼出内嵌容器启动命令）并写出最终启动命令，jstart
    再 exec 它（进程变为容器）。
 
 确认存活（启动后约 2 秒探一次）后把 `pid` 补进 `servers/<farm.server>/server.info`，控制台输出进
@@ -48,7 +72,9 @@ basctl start all --port-range=21000-21999   # <server http="0"> 的实例改在�
 
 ```text
 servers/<farm.server>/
-  bin/ conf/ lib/    # basctl 解压并精简 Tomcat
+  bin/               # bootstrap.jar/tomcat-juli.jar，链到共享缓存
+  lib/               # Tomcat jar 链到 ../../engines/tomcat-<version>/lib
+  conf/              # 本实例的 server.xml/web.xml/catalina.properties
   webapps/           # basctl 展开 war（不是 Tomcat 自动部署）
   work/ temp/        # 本次启动重新生成
   logs -> ../../logs/<farm.server>
@@ -92,7 +118,7 @@ instance = platform.server1                  # 组件目录名 → jstart 实例
 working_dir = /opt/bas
 
 [engine]
-init = basctl make tomcat-server              # 当前 basctl（可用 beangle_basctl 覆盖路径）
+init = basctl make tomcat-server --version=11.0.26  # 当前 basctl（可用 beangle_basctl 覆盖路径）
 org.apache.tomcat:tomcat:zip:11.0.26         # 发行包（creator 取 classpath 上的 zip 解压）
 org.beangle.bas:beangle-bas-engine:0.14.0    # 引擎 jar（会被装进 dist 的 lib/）
 org.beangle.bas:beangle-bas-juli:0.14.0      # 容器日志桥接（放 Catalina 系统 classpath，不进 lib/）

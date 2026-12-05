@@ -64,6 +64,7 @@ private string fakeBasagent(string root) {
   assert(result.written == scriptCount);
   assert(result.kept == 0);
   assert(exists(buildPath(root, "conf")));
+  assert(exists(buildPath(root, "engines")));
   assert(!exists(buildPath(root, "conf", "basctl.env")));
   foreach (name; names) {
     auto path = buildPath(root, "bin", name);

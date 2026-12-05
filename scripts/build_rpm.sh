@@ -154,11 +154,11 @@ getent passwd bas >/dev/null || useradd -r -g beangle -d /var/lib/bas -s /bin/ba
 exit 0
 
 %post
-mkdir -p /var/lib/bas /var/lib/bas/conf /var/log/bas /var/log/bas/agent
+mkdir -p /var/lib/bas /var/lib/bas/conf /var/lib/bas/engines /var/log/bas /var/log/bas/agent
 mkdir -p /etc/bas/conf
 chown bas:beangle /var/lib/bas /var/log/bas /var/log/bas/agent
-chown -R bas:beangle /var/lib/bas/bin /var/lib/bas/conf
-chmod 0750 /var/lib/bas /var/lib/bas/bin /var/lib/bas/conf /var/log/bas
+chown -R bas:beangle /var/lib/bas/bin /var/lib/bas/conf /var/lib/bas/engines
+chmod 0750 /var/lib/bas /var/lib/bas/bin /var/lib/bas/conf /var/lib/bas/engines /var/log/bas
 chmod 0755 /var/lib/bas/bin/*.sh
 chown root:beangle /etc/bas/conf
 chmod 0750 /etc/bas/conf

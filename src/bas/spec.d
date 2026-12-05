@@ -86,8 +86,11 @@ string renderLaunchSpec(string baseRoot, string instance, string workingDir, str
  * jstart 的 `[engine] init` 命令行：调用 basctl 的 `make <type>`。
  * jstart 自己完成分词，所以路径含空格时按 shell 规则加引号即可，无需 wrapper 脚本。
  */
-string engineInitCommand(string containerType = "tomcat-server") {
-  return shellQuote(basctlExecutable()) ~ " make " ~ containerType;
+string engineInitCommand(string containerType = "tomcat-server", string engineVersion = "") {
+  auto command = shellQuote(basctlExecutable()) ~ " make " ~ containerType;
+  if (engineVersion.length)
+    command ~= " --version=" ~ shellQuote(engineVersion);
+  return command;
 }
 
 /** 覆盖 basctl 可执行文件位置的环境变量名（与 `beangle_jstart` 同约定）。 */

@@ -957,7 +957,7 @@ private Nullable!string prepareServer(string basHome, Container container, Serve
     subapps = subappSpecs(webapps);
   }
 
-  auto initCommand = engineInitCommand(containerType);
+  auto initCommand = engineInitCommand(containerType, engine.version_);
   auto spec = instanceLaunchSpec(basHome, server.qualifiedName);
   mkdirRecurse(dirName(spec));
   write(spec, renderLaunchSpec(buildPath(basHome, "servers"), server.qualifiedName, basHome,

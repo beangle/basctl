@@ -22,7 +22,7 @@ import bas.enginecreator;
 
 import std.algorithm : canFind;
 import std.array : replicate, split;
-import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir, write;
+import std.file : exists, isSymlink, mkdirRecurse, readText, rmdirRecurse, tempDir, write;
 import std.path : absolutePath, buildPath;
 import std.process : execute;
 import std.string : representation;
@@ -49,7 +49,7 @@ import std.zip : ArchiveMember, CompressionMethod, ZipArchive;
   auto o = parseEngineArgs(["--base=/b", "--entry=/w/app.war", "--entry-out=/b/e.argv",
       "--engine-classpath-file=/b/engine.cp", "--app-classpath-file=/b/app.cp",
       "--local-repo=/repo", "--app-jvm-arg=-Xmx1g", "--port=8080", "--path=/a/b",
-      "--jsp=true", "--listener=com.x.L:k=v", "--Dfoo=bar", "--Dbaz", "extra"]);
+      "--jsp=true", "--listener=com.x.L:k=v", "--version=11.0.26", "--Dfoo=bar", "--Dbaz", "extra"]);
   assert(o.base == "/b");
   assert(o.entry == "/w/app.war");
   assert(o.entryOut == "/b/e.argv");
@@ -60,6 +60,7 @@ import std.zip : ArchiveMember, CompressionMethod, ZipArchive;
   assert(o.port == "8080");
   assert(o.path == "/a/b");
   assert(o.jspSupport);
+  assert(o.engineVersion == "11.0.26");
   assert(o.listeners == ["com.x.L:k=v"]);
   assert(o.properties.length == 2);
   assert(o.properties[0].key == "foo" && o.properties[0].value == "bar");
@@ -167,6 +168,55 @@ import std.zip : ArchiveMember, CompressionMethod, ZipArchive;
     createNative(o);
     assert(readText(o.entryOut) == absolutePath(buildPath(o.base, "portal")) ~ "\0");
   }
+}
+
+@("tomcat-server shares a read-only jar cache and links instance lib") unittest {
+  auto root = buildPath(tempDir, "basctl-tomcat-cache-" ~ randomUUID().toString);
+  mkdirRecurse(root);
+  scope (exit) {
+    if (exists(root)) {
+      execute(["chmod", "-R", "u+w", root]);
+      rmdirRecurse(root);
+    }
+  }
+  auto app = buildPath(root, "app");
+  mkdirRecurse(buildPath(app, "WEB-INF", "classes"));
+  auto zipPath = buildPath(root, "apache-tomcat-11.0.1.zip");
+  auto zip = new ZipArchive();
+  foreach (name; ["apache-tomcat-11.0.1/bin/bootstrap.jar",
+      "apache-tomcat-11.0.1/bin/tomcat-juli.jar",
+      "apache-tomcat-11.0.1/lib/catalina.jar",
+      "apache-tomcat-11.0.1/lib/jsp-api.jar"]) {
+    auto member = new ArchiveMember();
+    member.name = name;
+    member.expandedData(cast(ubyte[]) "x".representation);
+    member.compressionMethod = CompressionMethod.deflate;
+    zip.addMember(member);
+  }
+  write(zipPath, zip.build());
+  auto repo = buildPath(root, "repo", "org", "example", "driver", "1.0");
+  mkdirRecurse(repo);
+  auto driver = buildPath(repo, "driver-1.0.jar");
+  write(driver, "jar");
+  auto classpath = buildPath(root, "engine.cp");
+  write(classpath, zipPath ~ ":" ~ driver);
+  EngineOptions o;
+  o.base = buildPath(root, "base");
+  o.entry = app;
+  o.entryOut = buildPath(o.base, "jstart.argv");
+  o.engineClasspathFile = classpath;
+  o.port = "18095";
+  o.path = "/test";
+  o.engineVersion = "11.0.1";
+  o.localRepo = buildPath(root, "repo");
+  createDist(o);
+  auto cache = buildPath(root, "engines", "tomcat-11.0.1");
+  assert(exists(buildPath(cache, ".complete")));
+  assert(exists(buildPath(cache, "lib", "catalina.jar")));
+  assert(isSymlink(buildPath(o.base, "lib", "catalina.jar")));
+  assert(!exists(buildPath(o.base, "lib", "jsp-api.jar")));
+  assert(isSymlink(buildPath(o.base, "bin", "bootstrap.jar")));
+  assert(isSymlink(buildPath(o.base, "lib", "driver-1.0.jar")));
 }
 
 @("prepareWebapp explodes a war and keeps a directory") unittest {

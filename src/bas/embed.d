@@ -136,7 +136,7 @@ int runEmbedded(string[] args) {
   auto spec = opts.spec.length ? absolutePath(opts.spec) : buildPath(base, opts.instance, "run.jstart");
 
   mkdirRecurse(dirName(spec));
-  write(spec, renderLaunchSpec(base, opts.instance, workdir, engineInitCommand(plan.containerType),
+  write(spec, renderLaunchSpec(base, opts.instance, workdir, engineInitCommand(plan.containerType, opts.engine.version_),
       plan.deps, opts.runtimeArgs, opts.appArgs, [], warTarget(opts.entry)));
   writeln("spec: " ~ spec);
 

@@ -67,6 +67,9 @@ import std.uuid : randomUUID;
 }
 
 @("engineInitCommand accepts the embedded container types") unittest {
+  auto versioned = engineInitCommand("tomcat", "11.0.26");
+  assert(versioned.canFind("--version="));
+  assert(versioned.canFind("11.0.26"));
   assert(engineInitCommand("tomcat").canFind(" make tomcat"));
   assert(engineInitCommand("undertow").canFind(" make undertow"));
   assert(engineInitCommand("jetty").canFind(" make jetty"));

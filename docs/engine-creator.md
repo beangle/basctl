@@ -125,6 +125,7 @@ jstart 单 webapp 时按此调用（多 webapp 见《多 webapp》一节，没�
 | `--local-repo=<dir>` | 否 | jstart | 本地仓库，creator 转成 `-Dbas.repo=` |
 | `--app-jvm-arg=<opt>` | 否（可重复） | jstart | `[runtime]` 与 `-D`/`-X` 参数，进最终命令的 JVM 位置 |
 | `--port=` `--path=` `--jsp=` `--listener=` `--docBase=` `--Dk=v` 及其它 | 否 | spec `[args]` / 命令行透传 | 容器参数，由 creator 消费或转发 |
+| `--version=<ver>` | 否 | `[engine] init` | 引擎版本；用于定位共享的 Tomcat 缓存目录 |
 | `--dist=<tomcat.zip>` | 否 | spec `[args]` | `tomcat-server` 的发行包；缺省取引擎 classpath 上第一个 `.zip` |
 | `--main=<class>` | 否 | spec `[args]` | 覆盖容器入口类 |
 
@@ -144,7 +145,7 @@ jstart 单 webapp 时按此调用（多 webapp 见《多 webapp》一节，没�
 entry = /repo/…/app.war
 
 [engine]
-init = basctl make tomcat-server
+init = basctl make tomcat-server --version=11.0.26
 org.apache.tomcat:tomcat:zip:11.0.26          # 发行包（creator 取 classpath 上的 .zip）
 org.beangle.bas:beangle-bas-engine:0.14.0
 org.beangle.bas:beangle-bas-juli:0.14.0       # 容器日志桥接（dist 专用）
@@ -162,7 +163,7 @@ org.beangle.bas:beangle-bas-juli:0.14.0       # 容器日志桥接（dist 专用
 base = /opt/bas/servers/platform.server1
 
 [engine]
-init = basctl make tomcat-server
+init = basctl make tomcat-server --version=11.0.26
 org.apache.tomcat:tomcat:zip:11.0.26
 org.beangle.bas:beangle-bas-engine:0.14.0
 org.beangle.bas:beangle-bas-juli:0.14.0
@@ -213,13 +214,16 @@ sed 's/\x00/\n/g' /tmp/entry.argv     # 查看写出的最终启动命令
 | `tomcat-server` | `--dist=<tomcat.zip>` 或引擎 classpath 上的 `.zip` | `java ... -Dcatalina.base=... -cp <bin/bootstrap.jar[:juli]> org.apache.catalina.startup.Bootstrap start` |
 
 - 嵌入式模式（`tomcat` / `undertow` / `jetty`）一个实例跑一个 webapp；容器入口类可用 `--main=` 覆盖。
-- `tomcat-server` 解压并**精简**发行包后**扁平安装**到 `<base>`（`.dist` 记录 zip 名 + 精简规则，
-  未变则复用；`bin/conf/lib` 与 `webapps/work/temp` 同级），把引擎 jar 复制进 `lib/`（`beangle-bas-juli` 除外：它上系统 classpath 并
-  让发行包自带的 `bin/tomcat-juli.jar` 被删），生成
-  `conf/{catalina.properties,web.xml,server.xml}`，再输出标准 catalina 启动命令。
-  每次启动准备都会清空 `<base>/temp` 与 `<base>/work`；`webapps`、`logs` 与运行信息不会被覆盖。旧的 `<base>/engines/` 不自动删除，需手工清理。
-  `--jsp=true|false` 控制 jasper/ecj 的保留，`--listener=class[:k=v;...]` 追加 Server 级
-  Listener。
+- `tomcat-server` 把一个按版本共享的只读 Tomcat 缓存放到
+  `<BAS_HOME>/engines/tomcat-<version>/`：缓存只含 `lib/*.jar` 与 `bin/*.jar`，在
+  `.tmp-*` 中解压完成、flock 串行化，最后原子 rename；`.complete` 记录源 zip 的 SHA-256。
+  实例的 `lib/bin` 只是指向缓存的 jar 软链，`conf` 仍按实例生成
+  `conf/{catalina.properties,web.xml,server.xml}`。每次启动准备都会清空 `<base>/temp` 与
+  `<base>/work`；`webapps`、`logs` 与运行信息不会被覆盖。缓存成品是只读目录，清理旧版本时
+  先 `chmod -R u+w engines/tomcat-<version>` 再删除。
+  `--jsp=true|false` 控制实例是否链接 jasper/ecj；`--listener=class[:k=v;...]` 追加 Server 级
+  Listener。引擎 classpath 里位于本地 Maven 仓库的 release jar 链接进实例 `lib`，SNAPSHOT/临时
+  路径仍复制。
 
 ## 多 webapp（`[subapp <id>]`）
 

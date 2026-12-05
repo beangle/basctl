@@ -37,21 +37,24 @@
  */
 module bas.enginecreator;
 
-import bas.fsutil : removeTree;
+import bas.fsutil : pathExists, removeTree;
 import bas.render : catalinaProperties;
 
 import core.time : MonoTime;
 
 import std.algorithm : canFind, filter, map;
 import std.array : appender, array, join, split;
-import std.conv : to;
-import std.file : DirEntry, SpanMode, copy, dirEntries, exists, getAttributes, getSize, isDir, isFile,
-  mkdirRecurse, read, readText, remove, rename, write;
+import std.conv : octal, to;
+import std.digest : LetterCase, toHexString;
+import std.digest.sha : sha256Of;
+import std.file : DirEntry, SpanMode, copy, dirEntries, exists, getAttributes, isDir, isFile,
+  mkdirRecurse, read, readText, remove, rename, setAttributes, symlink, write;
 import std.path : absolutePath, baseName, buildNormalizedPath, buildPath, dirName, dirSeparator,
   pathSeparator;
 import std.process : environment, execute;
 import std.stdio : stderr;
-import std.string : endsWith, indexOf, lastIndexOf, replace, startsWith, strip, toLower;
+import std.string : endsWith, indexOf, lastIndexOf, replace, startsWith, strip, toLower, toStringz;
+import std.uuid : randomUUID;
 import std.zip : ZipArchive;
 
 /** 嵌入式 tomcat 的容器入口 main。 */
@@ -72,8 +75,8 @@ bool isContainerType(string type) @safe nothrow {
     || type == "native";
 }
 
-/** 精简规则变更时递增，令旧的解压目录重新解压。 */
-private enum slimVersion = "slim2";
+/** 共享 Tomcat 缓存的格式版本；缓存内容布局变更时递增。 */
+private enum tomcatCacheFormat = "tomcat-cache-v1";
 
 /** 最终命令参数总长超过该值时改用 `java @argfile`，避免 `E2BIG`。 */
 private enum argFileLimit = 4000;
@@ -97,6 +100,8 @@ struct EngineProperty {
 struct EngineOptions {
   string base;
   string entry;
+  /** 引擎版本；basctl 在 init 命令里显式传入，供引擎缓存定位。 */
+  string engineVersion;
   string name;
   string exec;
   string path = "";
@@ -162,6 +167,8 @@ EngineOptions parseEngineArgs(string[] args) {
       o.entry = valueOf(a);
     else if (a.startsWith("--entry-out="))
       o.entryOut = valueOf(a);
+    else if (a.startsWith("--version="))
+      o.engineVersion = strip(valueOf(a));
     else if (a.startsWith("--engine-classpath-file="))
       o.engineClasspathFile = strip(valueOf(a));
     else if (a.startsWith("--app-classpath-file="))
@@ -565,13 +572,13 @@ void createEmbed(string mainClass, EngineOptions o) {
 }
 
 /**
- * 全量 tomcat 发行包入口：解压并精简发行包到 `<base>`，把引擎 jar 复制进
- * `lib/`，生成 `conf/{catalina.properties,web.xml,server.xml}`，写出标准 catalina
+ * 全量 tomcat 发行包入口：准备按版本共享的只读 Tomcat 缓存，把实例 `lib/bin` 链到缓存，
+ * 安装引擎 jar，生成 `conf/{catalina.properties,web.xml,server.xml}`，写出标准 catalina
  * 启动命令 `java ... -cp <bin/bootstrap.jar> org.apache.catalina.startup.Bootstrap start`。
  */
 void createDist(EngineOptions o) {
   o.requireSingle("basctl make tomcat-server --base=<dir> --entry=<war|dir> --entry-out=<file> "
-    ~ "[--dist=<tomcat.zip>] [--engine-classpath-file=<file>] [--app-classpath-file=<file>] "
+    ~ "[--version=<ver>] [--dist=<tomcat.zip>] [--engine-classpath-file=<file>] [--app-classpath-file=<file>] "
     ~ "[--app-jvm-arg=<opt>...] [--port=<n>] [--path=<ctx>] [--jsp=true|false] "
     ~ "[--listener=<class[:k=v;...]>]...");
 
@@ -579,10 +586,14 @@ void createDist(EngineOptions o) {
   auto appClasspath = o.appClasspath();
   auto docBase = prepareWebapp(o);
   auto zip = resolveDist(o, engineClasspath);
-  auto home = prepareDist(o.base, zip, o.jspSupport, engineClasspath);
+  auto cache = ensureTomcatCache(o.base, zip, o.engineVersion);
+  auto home = o.base;
+  mkdirRecurse(home);
+  linkTomcatJars(home, cache, o.jspSupport);
   auto juliJar = juliFromClasspath(engineClasspath);
-  installEngineJars(home, engineClasspath, juliJar);
-  writeConf(home, o, [ContextSpec(normalizePath(o.path), docBase, "")]);
+  installEngineJars(home, engineClasspath, juliJar, o.localRepo);
+  clearRuntimeDirs(home);
+  writeConf(home, o, [ContextSpec(normalizePath(o.path), docBase, "")], o.engineVersion);
 
   string[] argv = [javaExecutable()];
   argv ~= o.appJvmArgs;
@@ -615,11 +626,15 @@ void createDistMulti(EngineOptions o) {
   auto apps = readSubappsPlan(o.base);
   auto engineClasspath = o.engineClasspath();
   auto zip = resolveDist(o, engineClasspath);
-  auto home = prepareDist(o.base, zip, o.jspSupport, engineClasspath);
+  auto cache = ensureTomcatCache(o.base, zip, o.engineVersion);
+  auto home = o.base;
+  mkdirRecurse(home);
+  linkTomcatJars(home, cache, o.jspSupport);
   auto juliJar = juliFromClasspath(engineClasspath);
-  installEngineJars(home, engineClasspath, juliJar);
+  installEngineJars(home, engineClasspath, juliJar, o.localRepo);
+  clearRuntimeDirs(home);
   auto contexts = prepareSubappContexts(o, apps);
-  writeConf(home, o, contexts);
+  writeConf(home, o, contexts, o.engineVersion);
 
   string[] argv = [javaExecutable()];
   argv ~= o.appJvmArgs;
@@ -652,41 +667,84 @@ private string resolveDist(EngineOptions o, string engineClasspath) {
 }
 
 /**
- * 解压发行包并**扁平安装**到组件目录 `<base>`：`bin/`、`conf/`、`lib/` 与 `webapps/`、`work/`、
- * `temp/`、`logs/` 同级，不再保留 `<base>/engines/tomcat-x/` 这一层。
+ * 把一个 Tomcat 发行包解压成共享只读缓存：`<BAS_HOME>/engines/tomcat-<version>/`。
  *
- * 已按同一个 zip/精简规则安装过则直接复用（标记在 `<base>/.dist`）；换包或规则变更时
- * 在 `<base>/.engine` 中重新解压，再合并到 `<base>`。合并时保留应用的 `webapps/`、日志软链
- * 与运行信息，只替换引擎自己的目录。每次准备都会清空 `<base>/temp` 与 `<base>/work`。
- * 旧的 `<base>/engines/` 不主动删除，由运维确认后自行清理。
+ * 缓存只保留 `lib/*.jar` 与 `bin/*.jar`；`conf`、`webapps`、脚本由实例自己生成/软链。
+ * 构建在 `engines/.tomcat-<version>.tmp-<uuid>` 中完成，最后原子 rename；同版本并发由
+ * `engines/.tomcat-<version>.lock` 的 flock 串行化。进程崩溃留下的临时目录由下一个
+ * 持锁者清理；成品目录只读，不会原地修改。
  */
-private string prepareDist(string base, string zip, bool jspSupport, string engineClasspath) {
-  auto marker = buildPath(base, ".dist");
-  auto hasJuli = engineClasspathProvidesJuli(engineClasspath);
-  // 精简结果随 zip、精简规则、JSP 开关与 juli 来源而变，任一不同都要重新解压
-  auto stamp = baseName(zip) ~ ":" ~ getSize(zip).to!string ~ ":" ~ slimVersion
-    ~ ":" ~ (jspSupport ? "jsp" : "nojsp") ~ ":" ~ (hasJuli ? "juli" : "nojuli");
-  if (fileHere(marker) && fileHere(buildPath(base, "bin", "bootstrap.jar"))) {
-    auto recorded = strip(readText(marker));
-    if (stamp == recorded) {
-      clearRuntimeDirs(base);
-      return base;
-    }
-  }
+private string ensureTomcatCache(string base, string zip, string rawVersion) {
+  auto ver = normalizeCacheVersion(rawVersion, zip);
+  auto cacheRoot = cacheRootForBase(base);
+  mkdirRecurse(cacheRoot);
+  setAttributes(cacheRoot, cast(uint) octal!750);
+  auto finalDir = buildPath(cacheRoot, "tomcat-" ~ ver);
+  auto lockPath = buildPath(cacheRoot, ".tomcat-" ~ ver ~ ".lock");
+  auto sourceHash = toHexString!(LetterCase.lower)(sha256Of(cast(string) read(zip))).idup;
+  auto markerText = tomcatCacheFormat ~ "\n" ~ sourceHash;
+  string result;
+  auto locked = withCacheLock(lockPath, {
+    auto tempPrefix = ".tomcat-" ~ ver ~ ".tmp-";
+    foreach (entry; dirEntries(cacheRoot, SpanMode.shallow))
+      if (entry.isDir && baseName(entry.name).startsWith(tempPrefix)) {
+        makeWritable(entry.name);
+        removeTree(entry.name);
+      }
 
-  auto staging = buildPath(base, ".engine");
-  scope (exit) removeTree(staging);
-  removeTree(staging);
-  mkdirRecurse(staging);
-  explodeZip(zip, staging);
-  auto home = findTomcatHome(staging);
-  if (home.length == 0)
-    throw new Exception("No tomcat home found in " ~ zip ~ " (expected a dir with bin/bootstrap.jar)");
-  slim(home, jspSupport, hasJuli);
-  installFlat(base, home);
-  clearRuntimeDirs(base);
-  write(marker, stamp);
-  return base;
+    auto marker = buildPath(finalDir, ".complete");
+    bool cacheValid;
+    if (fileHere(marker)) {
+      try
+        cacheValid = strip(readText(marker)) == markerText;
+      catch (Exception) {
+        // 旧格式/损坏的标记按无效处理。
+      }
+    }
+    if (cacheValid) {
+      result = finalDir;
+      return;
+    }
+    if (pathExists(finalDir))
+      throw new Exception("Tomcat cache exists but is incomplete or from another zip: " ~ finalDir
+          ~ "; if no instance uses it, remove it with: chmod -R u+w " ~ finalDir ~ " && rm -rf " ~ finalDir);
+
+    auto temp = buildPath(cacheRoot, tempPrefix ~ randomUUID().toString);
+    try {
+      mkdirRecurse(temp);
+      auto staging = buildPath(temp, "src");
+      explodeZip(zip, staging);
+      auto home = findTomcatHome(staging);
+      if (home.length == 0)
+        throw new Exception("No tomcat home found in " ~ zip ~ " (expected a dir with bin/bootstrap.jar)");
+      auto cacheLib = buildPath(temp, "lib");
+      auto cacheBin = buildPath(temp, "bin");
+      mkdirRecurse(cacheLib);
+      mkdirRecurse(cacheBin);
+      foreach (entry; dirEntries(buildPath(home, "lib"), SpanMode.shallow))
+        if (!entry.isDir && entry.name.endsWith(".jar"))
+          copy(entry.name, buildPath(cacheLib, baseName(entry.name)));
+      foreach (entry; dirEntries(buildPath(home, "bin"), SpanMode.shallow))
+        if (!entry.isDir && entry.name.endsWith(".jar"))
+          copy(entry.name, buildPath(cacheBin, baseName(entry.name)));
+      removeTree(staging);
+      write(buildPath(temp, ".complete"), markerText);
+      makeReadOnly(temp);
+      rename(temp, finalDir);
+      result = finalDir;
+    } catch (Exception e) {
+      try {
+        makeWritable(temp);
+        removeTree(temp);
+      } catch (Exception) {
+        // 清理失败不能覆盖原始错误；残留的 .tmp-* 下次持锁时会再清。
+      }
+      throw e;
+    }
+  });
+  if (!locked)
+    throw new Exception("Cannot lock Tomcat cache: " ~ lockPath);
+  return result;
 }
 
 /** 清空 Tomcat 的临时区；work 与 temp 每次启动都重新生成。 */
@@ -695,16 +753,112 @@ private void clearRuntimeDirs(string base) {
   removeTree(buildPath(base, "work"));
 }
 
-/** 把解压后的 Tomcat 目录合并到组件目录；应用 webapps、日志软链、运行信息保持不动。 */
-private void installFlat(string base, string home) {
-  foreach (entry; dirEntries(home, SpanMode.shallow).array) {
+/** 实例 lib/bin 里的 jar 软链到共享缓存；JSP 关闭时按原精简规则过滤。 */
+private void linkTomcatJars(string base, string cache, bool jspSupport) {
+  auto lib = buildPath(base, "lib");
+  auto bin = buildPath(base, "bin");
+  clearJars(lib);
+  clearJars(bin);
+  mkdirRecurse(lib);
+  mkdirRecurse(bin);
+  foreach (entry; dirEntries(buildPath(cache, "lib"), SpanMode.shallow)) {
     auto name = baseName(entry.name);
-    if (name == "webapps" || name == "logs" || name == "temp" || name == "work")
+    if (entry.isDir || !name.endsWith(".jar"))
       continue;
-    auto dest = buildPath(base, name);
-    if (exists(dest))
-      removeTree(dest);
-    rename(entry.name, dest);
+    if (!jspSupport && isJspJar(name))
+      continue;
+    linkJar(entry.name, buildPath(lib, name));
+  }
+  foreach (entry; dirEntries(buildPath(cache, "bin"), SpanMode.shallow))
+    if (!entry.isDir && entry.name.endsWith(".jar"))
+      linkJar(entry.name, buildPath(bin, baseName(entry.name)));
+}
+
+/** 清掉实例 lib/bin 里上一次安装的 jar，避免换版本后残留旧 Tomcat/引擎 jar。 */
+private void clearJars(string dir) {
+  if (!dirHere(dir))
+    return;
+  foreach (entry; dirEntries(dir, SpanMode.shallow))
+    if (!entry.isDir && baseName(entry.name).endsWith(".jar"))
+      removeTree(entry.name);
+}
+
+private bool isJspJar(string name) {
+  return name == "jsp-api.jar" || name == "el-api.jar" || name == "jasper.jar"
+      || name == "jasper-el.jar" || name.startsWith("ecj");
+}
+
+private void linkJar(string target, string linkPath) {
+  if (pathExists(linkPath))
+    removeTree(linkPath);
+  version (Posix)
+    symlink(target, linkPath);
+  else
+    copy(target, linkPath);
+}
+
+/** 清理残留临时目录前恢复可写；只用于尚未发布成品的 `.tmp-*`。 */
+private void makeWritable(string root) {
+  setAttributes(root, cast(uint) octal!755);
+  foreach (entry; dirEntries(root, SpanMode.shallow)) {
+    if (entry.isDir)
+      makeWritable(entry.name);
+    else
+      setAttributes(entry.name, cast(uint) octal!644);
+  }
+}
+
+/** 递归设置缓存为只读：目录 0555，文件 0444。 */
+private void makeReadOnly(string root) {
+  foreach (entry; dirEntries(root, SpanMode.depth))
+    setAttributes(entry.name, entry.isDir ? cast(uint) octal!555 : cast(uint) octal!444);
+  setAttributes(root, cast(uint) octal!555);
+}
+
+/** 缓存根：`servers/<name>` 的宿主目录下的 `engines`；其它 base 放在 base 的父目录。 */
+private string cacheRootForBase(string base) {
+  auto parent = dirName(absolutePath(base));
+  return baseName(parent) == "servers" ? buildPath(dirName(parent), "engines")
+      : buildPath(parent, "engines");
+}
+
+private string normalizeCacheVersion(string rawVersion, string zip) {
+  auto ver = strip(rawVersion);
+  if (ver.length == 0) {
+    auto file = baseName(zip);
+    auto stem = file.endsWith(".zip") ? file[0 .. $ - ".zip".length] : file;
+    auto parent = baseName(dirName(absolutePath(zip)));
+    ver = parent.length > 0 && parent[0] >= '0' && parent[0] <= '9' ? parent : stem;
+  }
+  foreach (c; ver)
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        || c == '.' || c == '_' || c == '-'))
+      throw new Exception("Invalid Tomcat cache version: " ~ rawVersion);
+  if (ver.length == 0)
+    throw new Exception("Tomcat cache version is empty");
+  return ver;
+}
+
+/// 在锁文件上 flock 执行；Linux 上进程退出/崩溃时内核自动释放。
+private bool withCacheLock(string path, scope void delegate() body) {
+  version (linux) {
+    import core.sys.posix.fcntl : O_CREAT, O_RDONLY, open;
+    import core.sys.linux.sys.file : LOCK_EX, LOCK_UN, flock;
+    import core.sys.posix.unistd : close;
+
+    mkdirRecurse(dirName(path));
+    auto fd = open(path.toStringz, O_CREAT | O_RDONLY, 0b110_100_100);
+    if (fd < 0)
+      return false;
+    scope (exit) close(fd);
+    if (flock(fd, LOCK_EX) != 0)
+      return false;
+    scope (exit) flock(fd, LOCK_UN);
+    body();
+    return true;
+  } else {
+    body();
+    return true;
   }
 }
 
@@ -728,7 +882,8 @@ private string findTomcatHome(string enginesDir) {
  * `META-INF/beangle/dependencies` 若进了 `lib/` 会被 webapp 的 DependencyClassLoader
  * 当成引擎清单读走，把 juli 自身的依赖误当应用依赖解析。
  */
-private void installEngineJars(string engineHome, string engineClasspath, string juliJar = "") {
+private void installEngineJars(string engineHome, string engineClasspath, string juliJar = "",
+    string localRepo = "") {
   auto lib = buildPath(engineHome, "lib");
   mkdirRecurse(lib);
   foreach (p; engineClasspath.split(pathSeparator)) {
@@ -741,75 +896,35 @@ private void installEngineJars(string engineHome, string engineClasspath, string
     if (juliJar.length && absolutePath(p) == absolutePath(juliJar))
       continue;
     auto target = buildPath(lib, baseName(p));
-    if (!exists(target))
+    if (exists(target))
+      continue;
+    if (isImmutableRepoFile(p, localRepo))
+      linkJar(absolutePath(p), target);
+    else
       copy(p, target);
   }
 }
 
-/** 引擎 classpath 是否已含 juli 实现（`beangle-bas-juli` 把 commons-logging 重命名到其下）。 */
-private bool engineClasspathProvidesJuli(string engineClasspath) {
-  return juliFromClasspath(engineClasspath).length > 0;
-}
-
-/**
- * 精简发行包（原 `TomcatMaker.doMakeEngine` 的清理清单）：删除示例 webapps、日志/工作
- * 目录、文档、conf 里的默认配置、bin 里的 shell/bat、lib 里的 ant/jdbc/i18n/migration
- * 等无用 jar；不启用 JSP 时连 jasper/ecj 一并删除。引擎 classpath 自带 juli 实现时删掉
- * `bin/tomcat-juli.jar` 改用前者。
- */
-private void slim(string home, bool jspSupport, bool hasJuli) {
-  foreach (d; ["work", "webapps", "logs", "temp"])
-    removeTree(buildPath(home, d));
-  deleteNames(home, ["RUNNING.txt", "NOTICE", "LICENSE", "RELEASE-NOTES", "BUILDING.txt",
-      "CONTRIBUTING.md", "README.md"]);
-
-  deleteNames(buildPath(home, "conf"), ["server.xml", "tomcat-users.xml", "tomcat-users.xsd",
-      "jaspic-providers.xml", "jaspic-providers.xsd", "web.xml", "logging.properties"]);
-
-  auto bin = buildPath(home, "bin");
-  deleteNames(bin, ["startup.sh", "shutdown.sh", "configtest.sh", "version.sh", "migrate.sh",
-      "digest.sh", "tool-wrapper.sh", "catalina.sh", "setclasspath.sh", "makebase.sh",
-      "ciphers.sh"]);
-  if (hasJuli)
-    deleteNames(bin, ["tomcat-juli.jar"]);
-  removeMatching(bin, name => name.endsWith(".xml") || name.endsWith(".bat")
-      || name.endsWith("tar.gz") || name.indexOf("daemon") >= 0);
-
-  auto lib = buildPath(home, "lib");
-  deleteNames(lib, ["catalina-ant.jar", "catalina-storeconfig.jar", "tomcat-dbcp.jar",
-      "tomcat-jdbc.jar", "catalina-tribes.jar", "catalina-ssi.jar", "tomcat-coyote-ffm.jar"]);
-  removeMatching(lib, name => name.startsWith("tomcat-i18n-") || name.startsWith("jakartaee-migration"));
-  if (!jspSupport) {
-    deleteNames(lib, ["jsp-api.jar", "el-api.jar", "jasper.jar", "jasper-el.jar"]);
-    removeMatching(lib, name => name.startsWith("ecj"));
-  }
-}
-
-/** 删除目录下指定名称的直接子项。 */
-private void deleteNames(string dir, string[] names) {
-  foreach (name; names) {
-    auto path = buildPath(dir, name);
-    if (exists(path))
-      remove(path);
-  }
-}
-
-/** 删除目录下名称满足 `predicate` 的直接子项，用于清理发行包自带脚本 / jar。 */
-private void removeMatching(string dir, bool delegate(string) predicate) {
-  if (!dirHere(dir))
-    return;
-  foreach (entry; dirEntries(dir, SpanMode.shallow)) {
-    if (predicate(baseName(entry.name)))
-      remove(entry.name);
-  }
+/** 只对本地 Maven 仓库里的 release 文件做软链；SNAPSHOT/临时路径仍然复制。 */
+private bool isImmutableRepoFile(string path, string localRepo) {
+  if (localRepo.length == 0)
+    return false;
+  auto root = absolutePath(localRepo);
+  while (root.length > 1 && root[$ - 1] == dirSeparator[0])
+    root = root[0 .. $ - 1];
+  auto file = absolutePath(path);
+  if (!file.startsWith(root ~ dirSeparator) || file.canFind("-SNAPSHOT"))
+    return false;
+  return true;
 }
 
 /** 生成实例的 `conf/catalina.properties`、`conf/web.xml` 与 `conf/server.xml`（一个或多个 Context）。 */
-private void writeConf(string engineHome, EngineOptions o, ContextSpec[] contexts) {
+private void writeConf(string engineHome, EngineOptions o, ContextSpec[] contexts, string rawVersion = "") {
   auto conf = buildPath(engineHome, "conf");
   mkdirRecurse(conf);
   write(buildPath(conf, "catalina.properties"), catalinaProperties);
-  auto major = tomcatMajor(engineHome);
+  auto dot = rawVersion.indexOf('.');
+  auto major = rawVersion.length ? (dot > 0 ? rawVersion[0 .. dot] : rawVersion) : tomcatMajor(engineHome);
   write(buildPath(conf, "web.xml"), webXml(o.jspSupport, major));
   auto port = o.port.length ? o.port : freePort().to!string;
   write(buildPath(conf, "server.xml"), serverXml(port, contexts, major, o.listeners, o.properties));

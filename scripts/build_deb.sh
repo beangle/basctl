@@ -104,7 +104,7 @@ cat > DEBIAN/postinst << 'EOF'
 #!/bin/sh
 set -e
 
-mkdir -p /var/lib/bas /var/log/bas /var/log/bas/agent
+mkdir -p /var/lib/bas /var/lib/bas/engines /var/log/bas /var/log/bas/agent
 mkdir -p /etc/bas/conf
 # 模板只作为缺失时的初始值；空文件也视为未初始化并重新生成。
 # 实际文件不由包管理跟踪，卸载/重装都不删除、不覆盖。
@@ -117,8 +117,8 @@ if [ ! -s /etc/bas/conf/basctl.env ]; then
   cp -f "$template" /etc/bas/conf/basctl.env
 fi
 chown bas:beangle /var/lib/bas /var/log/bas /var/log/bas/agent
-chown -R bas:beangle /var/lib/bas/bin /var/lib/bas/conf
-chmod 0750 /var/lib/bas /var/lib/bas/bin /var/lib/bas/conf /var/log/bas
+chown -R bas:beangle /var/lib/bas/bin /var/lib/bas/conf /var/lib/bas/engines
+chmod 0750 /var/lib/bas /var/lib/bas/bin /var/lib/bas/conf /var/lib/bas/engines /var/log/bas
 chmod 0755 /var/lib/bas/bin/*.sh
 chown root:beangle /etc/bas/conf
 chmod 0750 /etc/bas/conf
