@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.0.7 (2026-12-05)
+
+- **共享只读 Tomcat 缓存**：`tomcat-server` 把 Tomcat jar 解压到
+  `$BAS_HOME/engines/tomcat-<version>/`，实例 `lib/bin` 只放软链；缓存用
+  `flock` + 唯一临时目录 + 原子 rename 构建，成品只读，进程崩溃留下的临时目录会自动清理。
+- **依赖软链**：本地 Maven 仓库里的 release 引擎/驱动 jar 直接软链进实例 `lib`；
+  SNAPSHOT 和临时路径仍然复制。
+- **版本传递与目录**：`basctl` 生成 `make tomcat-server --version=<version>`；
+  `basctl init`、RPM、DEB 只创建 `engines` 父目录，不预建版本目录。
+- **JSP 过滤**：缓存保留完整 Tomcat jar，`--jsp=false` 的实例不链接 jasper/ecj。
+
 ## v0.0.6 (2026-11-30)
 
 - **代理引擎收敛到 HAProxy**：移除 nginx 的配置发现、`-t` 校验、证书分文件和
